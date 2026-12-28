@@ -651,7 +651,7 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
       const hs = us.hostname.toLowerCase().replace(/^www\./, '');
       const pc = uc.pathname.replace(/\/+$/, '') || '/';
       const ps = us.pathname.replace(/\/+$/, '') || '/';
-      return hc === hs && pc === ps;
+      return hc === hs && pc === ps && uc.search === us.search;
     } catch {
       return candidate === sourceUrl;
     }

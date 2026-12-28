@@ -75,7 +75,7 @@ function isSamePageUrl(a?: string, b?: string): boolean {
     const hostB = ub.hostname.toLowerCase().replace(/^www\./, '');
     const pathA = ua.pathname.replace(/\/+$/, '') || '/';
     const pathB = ub.pathname.replace(/\/+$/, '') || '/';
-    return hostA === hostB && pathA === pathB;
+    return hostA === hostB && pathA === pathB && ua.search === ub.search;
   } catch {
     return a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '');
   }
@@ -101,6 +101,7 @@ export default function EmbedWatchPage() {
   const [referrerMode, setReferrerMode] = useState<'no-referrer' | 'strict-origin-when-cross-origin'>('no-referrer');
   const [forceHls, setForceHls] = useState(false);
   const [strictSandbox, setStrictSandbox] = useState(false);
+  const [embedReferrerMode, setEmbedReferrerMode] = useState<'no-referrer' | 'strict-origin'>('strict-origin');
   const [embedTimedOut, setEmbedTimedOut] = useState(false);
   const autoFallbackIdRef = useRef<string | null>(null);
   const resumeTimeRef = useRef<number>(0);
@@ -218,6 +219,7 @@ export default function EmbedWatchPage() {
     setActiveMode(undefined);
     setSourceIndex(0);
     setReferrerMode('no-referrer');
+    setEmbedReferrerMode('strict-origin');
     setForceHls(false);
     setEmbedTimedOut(false);
     setPreviewError('');
@@ -1121,16 +1123,16 @@ export default function EmbedWatchPage() {
               )}
 
               <iframe
-                key={`${embed._id}-${embedKey}-${strictSandbox ? 'strict' : 'compat'}`}
+                key={`${embed._id}-${embedKey}-${strictSandbox ? 'strict' : 'compat'}-${embedReferrerMode}`}
                 src={activeEmbedIframeSrc}
                 onLoad={() => {
                   setEmbedLoaded(true);
                   setEmbedTimedOut(false);
                 }}
                 className="absolute inset-0 w-full h-full border-0 block"
-                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write"
                 allowFullScreen
-                referrerPolicy={officialIframe ? 'strict-origin' : 'no-referrer'}
+                referrerPolicy={officialIframe ? 'strict-origin' : embedReferrerMode}
                 {...(!officialIframe
                   ? {
                       sandbox:
@@ -1187,6 +1189,25 @@ export default function EmbedWatchPage() {
                     title="Toggle between compatible player mode (allows player storage) and strict isolation"
                   >
                     <span>{strictSandbox ? 'Strict Sandbox' : 'Compat Sandbox'}</span>
+                  </button>
+                )}
+
+                {!officialIframe && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmbedReferrerMode((m) => (m === 'no-referrer' ? 'strict-origin' : 'no-referrer'));
+                      setEmbedLoaded(false);
+                      setEmbedTimedOut(false);
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                      embedReferrerMode === 'no-referrer'
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+                        : 'bg-[#131620] hover:bg-[#191D29] border-white/[0.08] text-slate-300'
+                    }`}
+                    title="Toggle referrer policy (Origin Referer helps players start on Play; switch to No Referrer if a site blocks your origin)"
+                  >
+                    <span>{embedReferrerMode === 'strict-origin' ? 'Origin Referer' : 'No Referrer'}</span>
                   </button>
                 )}
 
