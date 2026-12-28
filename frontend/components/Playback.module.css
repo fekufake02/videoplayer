@@ -72,12 +72,36 @@
   .row [data-time] { display: none !important; }
   .row [data-navigation] { display: none !important; }
 }
-@container player (max-width: 395px) {
-  .row [data-jump] { display: none !important; }
+@container player (max-width: 360px) {
+  .row [data-compact-jump] { display: none !important; }
 }
 @container player (max-width: 300px) {
   .row > div > button, .row > div > div > button { min-width: 36px; padding-inline: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .panel, .panel *, .visibleOnFocus { transition: none !important; }
+}
+
+.stage { container: stage / inline-size; }
+.stage:fullscreen { height: 100%; width: 100%; border-radius: 0; }
+.stage .panel { padding-inline: 10px; }
+@container stage (max-width: 530px) {
+  .centerControl { display: none; }
+  .stage .panel {
+    padding: 0 6px max(4px, env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(transparent, #040610a8 32%, #040610ee);
+    box-shadow: none;
+  }
+  .panel .row { margin-top: 0; }
+  .panel .row > div:first-child { flex: 1; justify-content: space-between; }
+  .panel .row > div:first-child > button[data-play] {
+    color: #12141a;
+    background: #fbbf24;
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 50%;
+  }
+  .row button svg { width: 18px; height: 18px; }
 }

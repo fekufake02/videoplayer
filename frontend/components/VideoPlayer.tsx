@@ -1643,7 +1643,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className={`relative w-full aspect-video bg-black rounded-xl sm:rounded-2xl overflow-hidden shadow-2xl group flex flex-col items-center justify-center select-none ${
+      className={`${styles.stage} relative w-full aspect-video bg-black rounded-xl sm:rounded-2xl overflow-hidden shadow-2xl group flex flex-col items-center justify-center select-none ${
         isFullscreen
           ? isLandscapeForced
             ? 'fixed inset-0 z-50 w-[100vh] h-[100vw] rotate-90 origin-top-left translate-x-full rounded-none overflow-hidden'
@@ -1850,7 +1850,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       {/* Central Play / Pause Button */}
       {!hasPlaybackError && (!isPlaying || showControls) && !(isWaiting && isPlaying) && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none animate-fade-in">
+        <div className={`${styles.centerControl} absolute inset-0 z-30 flex items-center justify-center pointer-events-none animate-fade-in`}>
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -2124,7 +2124,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               )}
 
               <button
-                onClick={togglePlay}
+                data-play="" onClick={togglePlay}
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center text-slate-200 hover:text-amber-400 hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
                 title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
               >

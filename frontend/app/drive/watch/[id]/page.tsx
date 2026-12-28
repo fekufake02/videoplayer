@@ -1366,7 +1366,7 @@ export default function DriveWatchPage() {
             ref={containerRef}
             onMouseMove={resetControlsTimeout}
             onTouchStart={resetControlsTimeout}
-            className={`relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.07] shadow-2xl flex flex-col justify-end group select-none ${
+            className={`${styles.stage} relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.07] shadow-2xl flex flex-col justify-end group select-none ${
               aspectRatio === 'fill' ? 'object-cover' : 'object-contain'
             }`}
           >
@@ -1464,7 +1464,7 @@ export default function DriveWatchPage() {
 
             {/* Center Play/Pause button */}
             {!nativeError && (!isPlaying || showControls) && !(isBuffering && isPlaying) && (
-              <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none animate-fade-in">
+              <div className={`${styles.centerControl} absolute inset-0 z-30 flex items-center justify-center pointer-events-none animate-fade-in`}>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1505,7 +1505,7 @@ export default function DriveWatchPage() {
               <div className={styles.row}>
                 <div className="flex items-center gap-2 sm:gap-3">
                   <button
-                    onClick={togglePlay}
+                    data-play="" onClick={togglePlay}
                     className="p-1 hover:text-indigo-400 transition-colors cursor-pointer"
                     title={isPlaying ? 'Pause' : 'Play'}
                   >

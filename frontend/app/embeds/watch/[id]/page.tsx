@@ -1223,10 +1223,10 @@ export default function EmbedWatchPage() {
                   >
                     {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
                   </button>
-                  <button type="button" data-jump="" onClick={() => skipSeconds(-10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Back 10s (J)">
+                  <button type="button" data-compact-jump="" onClick={() => skipSeconds(-10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Back 10s (J)">
                     <RotateCcw className="w-4 h-4" />
                   </button>
-                  <button type="button" data-jump="" onClick={() => skipSeconds(10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Forward 10s (L)">
+                  <button type="button" data-compact-jump="" onClick={() => skipSeconds(10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Forward 10s (L)">
                     <RotateCw className="w-4 h-4" />
                   </button>
                   <div className="flex items-center gap-1.5 ml-0.5 sm:ml-1">
