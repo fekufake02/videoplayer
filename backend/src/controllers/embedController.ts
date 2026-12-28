@@ -257,7 +257,12 @@ export const refreshEmbedMetadata = async (req: AuthenticatedRequest, res: Respo
     const extracted = await embedService.extractMetadata(doc.sourceUrl);
     if (extracted.embedUrl) doc.embedUrl = extracted.embedUrl;
     if (extracted.directMediaUrl) doc.directMediaUrl = extracted.directMediaUrl;
-    doc.playbackType = extracted.playbackType;
+    doc.playbackType =
+      doc.embedUrl && doc.directMediaUrl
+        ? 'hybrid'
+        : doc.directMediaUrl
+          ? 'direct'
+          : 'iframe';
     if (!doc.thumbnailKey && extracted.thumbnailUrl) doc.thumbnailUrl = extracted.thumbnailUrl;
     if (extracted.duration > 0) doc.duration = extracted.duration;
     if (extracted.description && !doc.description) doc.description = extracted.description;

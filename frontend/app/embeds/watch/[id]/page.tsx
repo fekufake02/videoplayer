@@ -103,7 +103,11 @@ export default function EmbedWatchPage() {
   const [strictSandbox, setStrictSandbox] = useState(false);
   const [embedReferrerMode, setEmbedReferrerMode] = useState<'no-referrer' | 'strict-origin'>('strict-origin');
   const [embedTimedOut, setEmbedTimedOut] = useState(false);
+  const [isAutoRefreshing, setIsAutoRefreshing] = useState(false);
   const autoFallbackIdRef = useRef<string | null>(null);
+  const autoRefreshIdRef = useRef<string | null>(null);
+  const currentIdRef = useRef<string | undefined>(id);
+  currentIdRef.current = id;
   const resumeTimeRef = useRef<number>(0);
   const sources = useMemo(
     () => previewSources(embed),
@@ -215,7 +219,9 @@ export default function EmbedWatchPage() {
 
   useEffect(() => {
     autoFallbackIdRef.current = null;
+    autoRefreshIdRef.current = null;
     resumeTimeRef.current = 0;
+    setIsAutoRefreshing(false);
     setActiveMode(undefined);
     setSourceIndex(0);
     setReferrerMode('no-referrer');
@@ -310,9 +316,88 @@ export default function EmbedWatchPage() {
     }
 
     setIsPlaying(false);
+
+    // 4. Before giving up on Direct Preview, auto-refresh metadata ONCE per video in case a signed stream URL expired
+    if (
+      embed?._id &&
+      !isOfficialSource &&
+      autoRefreshIdRef.current !== id
+    ) {
+      const reqId = id;
+      const reqEmbedId = embed._id;
+      const prevDirect = embed.directMediaUrl || '';
+      const fallbackTarget = embedTargetUrl;
+      autoRefreshIdRef.current = reqId;
+      setIsAutoRefreshing(true);
+      setIsBuffering(true);
+      setPreviewError('');
+
+      api.refreshEmbedMetadata(reqEmbedId)
+        .then((res) => {
+          if (currentIdRef.current !== reqId) return;
+          const refreshed = res?.success ? res.embed : null;
+          if (refreshed) {
+            setEmbed(refreshed);
+            updateSingleEmbedInCache(refreshed);
+          }
+          const newDirect = refreshed?.directMediaUrl || '';
+          if (newDirect && newDirect !== prevDirect && !officialFrame(refreshed?.sourceUrl || '')) {
+            setIsAutoRefreshing(false);
+            setSourceIndex(0);
+            setReferrerMode('no-referrer');
+            setForceHls(false);
+            setAttempt((n) => n + 1);
+            showToast('Expired stream link refreshed automatically');
+            return;
+          }
+          // No new direct stream available: fall back to Embed Mode cleanly
+          setIsAutoRefreshing(false);
+          setIsBuffering(false);
+          const nextHasSeparate = Boolean(
+            refreshed?.embedUrl && !isSamePageUrl(refreshed.embedUrl, refreshed.sourceUrl)
+          );
+          const nextTarget =
+            refreshed?.embedUrl && (nextHasSeparate || officialFrame(refreshed.embedUrl))
+              ? refreshed.embedUrl
+              : refreshed?.sourceUrl || fallbackTarget;
+          if (nextTarget) {
+            autoFallbackIdRef.current = reqId;
+            setPreviewError('');
+            setAllowedFrame(JSON.stringify([reqEmbedId, nextTarget]));
+            setEmbedLoaded(false);
+            setEmbedTimedOut(false);
+            setActiveMode('embed');
+            showToast('Direct preview unavailable — switched to Embed Mode');
+          } else {
+            setPreviewError(
+              timeoutMsg || 'This browser cannot play the direct stream. Refresh the link or try the provider player.'
+            );
+          }
+        })
+        .catch(() => {
+          if (currentIdRef.current !== reqId) return;
+          setIsAutoRefreshing(false);
+          setIsBuffering(false);
+          if (fallbackTarget && autoFallbackIdRef.current !== reqId) {
+            autoFallbackIdRef.current = reqId;
+            setPreviewError('');
+            setAllowedFrame(JSON.stringify([reqEmbedId, fallbackTarget]));
+            setEmbedLoaded(false);
+            setEmbedTimedOut(false);
+            setActiveMode('embed');
+            showToast('Direct preview unavailable — switched to Embed Mode');
+          } else {
+            setPreviewError(
+              timeoutMsg || 'This browser cannot play the direct stream. Refresh the link or try the provider player.'
+            );
+          }
+        });
+      return;
+    }
+
     setIsBuffering(false);
 
-    // 4. Exhausted all direct candidates: automatically fall back to Embed Mode once per video
+    // 5. Exhausted all direct candidates & auto-refresh: automatically fall back to Embed Mode once per video
     if (embedTargetUrl && autoFallbackIdRef.current !== id) {
       autoFallbackIdRef.current = id;
       setPreviewError('');
@@ -326,7 +411,7 @@ export default function EmbedWatchPage() {
     setPreviewError(
       timeoutMsg || 'This browser cannot play the direct stream. Refresh the link or try the provider player.'
     );
-  }, [effectiveDirectStream, forceHls, referrerMode, sources, sourceIndex, embedTargetUrl, id, frameKey, showToast]);
+  }, [embed, isOfficialSource, effectiveDirectStream, forceHls, referrerMode, sources, sourceIndex, embedTargetUrl, id, frameKey, showToast]);
 
   // Keep failure handler in a ref so stream-attach and timeout effects NEVER restart playback on unrelated renders!
   const failDirectRef = useRef(handleDirectSourceFailure);
@@ -798,15 +883,57 @@ export default function EmbedWatchPage() {
 
   const handleRefreshMetadata = async () => {
     if (!embed) return;
+    const prevDirectUrl = embed.directMediaUrl || '';
+    const prevEmbedUrl = embed.embedUrl || '';
     setIsRefreshing(true);
     try {
       const res = await api.refreshEmbedMetadata(embed._id);
       if (res?.success && res.embed) {
-        setEmbed(res.embed);
-        updateSingleEmbedInCache(res.embed);
+        const refreshed = res.embed;
+        const nextHasSeparateEmbed = Boolean(
+          refreshed.embedUrl && !isSamePageUrl(refreshed.embedUrl, refreshed.sourceUrl)
+        );
+        const nextEmbedTarget =
+          refreshed.embedUrl && (nextHasSeparateEmbed || officialFrame(refreshed.embedUrl))
+            ? refreshed.embedUrl
+            : refreshed.sourceUrl || '';
+        const nextFrameKey = JSON.stringify([refreshed._id, nextEmbedTarget]);
+
+        setEmbed(refreshed);
+        updateSingleEmbedInCache(refreshed);
         autoFallbackIdRef.current = null;
-        retryPreview();
-        showToast('Metadata and stream links refreshed');
+        autoRefreshIdRef.current = id;
+        setIsAutoRefreshing(false);
+        setAllowedFrame(nextFrameKey);
+        setEmbedLoaded(false);
+        setEmbedTimedOut(false);
+        setEmbedKey((k) => k + 1);
+
+        const gotNewDirect = Boolean(
+          refreshed.directMediaUrl &&
+            refreshed.directMediaUrl !== prevDirectUrl &&
+            !officialFrame(refreshed.sourceUrl || '')
+        );
+        const gotNewEmbed = Boolean(refreshed.embedUrl && refreshed.embedUrl !== prevEmbedUrl);
+
+        if (gotNewDirect) {
+          retryPreview();
+          setActiveMode('preview');
+          showToast('Fresh stream link found — trying Direct Preview');
+        } else if (activeMode === 'preview') {
+          retryPreview();
+          showToast(
+            refreshed.directMediaUrl
+              ? 'Stream link refreshed — retrying Direct Preview'
+              : 'No direct stream found — refreshed Embed Mode'
+          );
+        } else {
+          showToast(
+            gotNewEmbed
+              ? 'Embed player link refreshed and reloaded'
+              : 'Embed player reloaded (same link returned by provider)'
+          );
+        }
       }
     } catch (err: any) {
       showToast(err?.message || 'Failed to refresh metadata');
@@ -1343,8 +1470,13 @@ export default function EmbedWatchPage() {
             )}
 
             {isBuffering && !previewError && (
-              <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/35 pointer-events-none">
+              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-black/45 pointer-events-none">
                 <div className="w-10 h-10 border-[3px] border-white/20 border-t-indigo-400 rounded-full animate-spin" />
+                {isAutoRefreshing && (
+                  <span className="text-xs font-medium text-slate-200">
+                    Refreshing stream link…
+                  </span>
+                )}
               </div>
             )}
 
