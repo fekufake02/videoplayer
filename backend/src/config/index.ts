@@ -17,16 +17,16 @@ export const config = {
     endpoint: process.env.B2_ENDPOINT_2 || 'https://s3.us-east-005.backblazeb2.com',
     region: process.env.B2_REGION_2 || 'us-east-005',
     bucketName: process.env.B2_BUCKET_NAME_2 || 'videoplayer122',
-    accessKeyId: process.env.B2_ACCESS_KEY_ID_2 || '005353c1870b0160000000002',
-    secretAccessKey: process.env.B2_SECRET_ACCESS_KEY_2 || 'K005HYWVzEBc9jrsg+yzervtJHBKIEY',
+    accessKeyId: process.env.B2_ACCESS_KEY_ID_2 || '',
+    secretAccessKey: process.env.B2_SECRET_ACCESS_KEY_2 || '',
 
     // Account 1 (Legacy account for older videos)
     account1: {
       endpoint: process.env.B2_ENDPOINT_1 || process.env.B2_ENDPOINT || 'https://s3.us-east-005.backblazeb2.com',
       region: process.env.B2_REGION_1 || process.env.B2_REGION || 'us-east-005',
       bucketName: process.env.B2_BUCKET_NAME_1 || process.env.B2_BUCKET_NAME || 'videoplayerprivate',
-      accessKeyId: process.env.B2_ACCESS_KEY_ID_1 || process.env.B2_ACCESS_KEY_ID || '0053cfd7aa7a1a50000000001',
-      secretAccessKey: process.env.B2_SECRET_ACCESS_KEY_1 || process.env.B2_SECRET_ACCESS_KEY || 'K005PvY2c8L9wpe9stpBJmlw7VQXJqA',
+      accessKeyId: process.env.B2_ACCESS_KEY_ID_1 || process.env.B2_ACCESS_KEY_ID || '',
+      secretAccessKey: process.env.B2_SECRET_ACCESS_KEY_1 || process.env.B2_SECRET_ACCESS_KEY || '',
     },
   },
 

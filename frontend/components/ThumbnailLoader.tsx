@@ -221,24 +221,10 @@ export const ThumbnailLoader: React.FC<ThumbnailLoaderProps> = ({
           return;
         }
       } catch {
-        // Fall through to proxy / recovery
+        // Show the placeholder
       }
     }
 
-    // 2. Fallback once via same-origin proxy for external image URLs blocked by CORP/referrer/CORS
-    if (
-      currentSrc &&
-      (currentSrc.startsWith('https://') || currentSrc.startsWith('http://'))
-    ) {
-      const proxied = `/api/stream-proxy?url=${encodeURIComponent(currentSrc)}`;
-      if (retriedErrorForSrcRef.current !== proxied) {
-        retriedErrorForSrcRef.current = proxied;
-        setCurrentSrc(proxied);
-        setLoaded(false);
-        setError(false);
-        return;
-      }
-    }
 
     // 3. Final recovery: extract a real frame from the video stream if autoGenerate is enabled
     if (autoGenerate && videoId && !blocked && attemptedAutoGenForIdRef.current !== videoId) {

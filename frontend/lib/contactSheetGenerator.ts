@@ -59,18 +59,7 @@ export function setCachedContactSheet(videoId: string, dataUrl: string): void {
 }
 
 function toSafePreviewVideoUrl(rawUrl: string): string {
-  if (!rawUrl) return '';
-  if (rawUrl.startsWith('/') || rawUrl.startsWith('blob:') || rawUrl.startsWith('data:')) {
-    return rawUrl;
-  }
-  if (
-    rawUrl.includes('zencdn.net') ||
-    rawUrl.includes('interactive-examples.mdn.mozilla.net') ||
-    rawUrl.includes('githubusercontent.com')
-  ) {
-    return rawUrl;
-  }
-  return `/api/stream-proxy?url=${encodeURIComponent(rawUrl)}`;
+  return rawUrl || '';
 }
 
 function isNonNativeContainerUrl(rawUrl: string): boolean {

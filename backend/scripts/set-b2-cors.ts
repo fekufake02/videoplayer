@@ -8,8 +8,8 @@
 const B2_ACCOUNTS = [
   {
     name: 'Account 2 (videoplayer122)',
-    keyId: process.env.B2_ACCESS_KEY_ID_2 || '005353c1870b0160000000002',
-    appKey: process.env.B2_SECRET_ACCESS_KEY_2 || 'K005HYWVzEBc9jrsg+yzervtJHBKIEY',
+    keyId: process.env.B2_ACCESS_KEY_ID_2 || '',
+    appKey: process.env.B2_SECRET_ACCESS_KEY_2 || '',
     bucketName: 'videoplayer122',
   },
 ];

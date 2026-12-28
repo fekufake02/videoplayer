@@ -1,5 +1,7 @@
 'use client';
 
+import styles from './Playback.module.css';
+import { seekTarget } from '../lib/playback';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { BufferedRange } from '../hooks/useBufferedSegments';
 import { IChapter, IBookmark } from '../types';
@@ -140,18 +142,9 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
     !!videoSrc && !/\.(m3u8|m2?ts|flv)(\?|$)/i.test(videoSrc);
 
   const safePreviewSrc = (() => {
-    if (!videoSrc || !isPreviewContainerSupported) return '';
-    if (videoSrc.startsWith('/') || videoSrc.startsWith('blob:') || videoSrc.startsWith('data:')) {
-      return videoSrc;
-    }
-    if (
-      videoSrc.includes('zencdn.net') ||
-      videoSrc.includes('interactive-examples.mdn.mozilla.net') ||
-      videoSrc.includes('githubusercontent.com')
-    ) {
-      return videoSrc;
-    }
-    return `/api/stream-proxy?url=${encodeURIComponent(videoSrc)}`;
+    if (contactSheetUrl || !videoSrc || !isPreviewContainerSupported ||
+        !/^(blob:|data:)/.test(videoSrc)) return '';
+    return videoSrc;
   })();
 
   // Reset preview frame state when source changes
@@ -217,6 +210,7 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
 
   // Mouse Click & Slide Scrubbing (visual 60fps preview while dragging, single clean range seek on release)
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (e.button !== 0 || dragRef.current) return;
     e.preventDefault();
     dragRef.current = new AbortController();
@@ -248,6 +242,7 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
 
   // Touch Scrubbing
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (e.touches.length !== 1 || dragRef.current) return;
     dragRef.current = new AbortController();
     const { signal } = dragRef.current;
@@ -293,7 +288,21 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
 
   return (
     <div
-      className="relative w-full py-3 sm:py-2.5 group cursor-pointer select-none touch-none flex items-center"
+      role="slider"
+      aria-label="Seek video"
+      aria-valuemin={0}
+      aria-valuemax={duration}
+      aria-valuenow={Math.max(0, Math.min(duration, displayTime))}
+      aria-valuetext={formatTimestamp(displayTime) + ' of ' + formatTimestamp(duration)}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        const target = seekTarget(event.key, displayTime, duration);
+        if (target === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSeek(target);
+      }}
+      className={`${styles.timeline} relative w-full group cursor-pointer select-none flex items-center`}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
       onMouseDown={handleMouseDown}

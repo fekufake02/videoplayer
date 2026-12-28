@@ -1,5 +1,6 @@
 'use client';
 
+import { driveDownloadUrl } from '../lib/playback';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -99,7 +100,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
   };
 
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(getInitialThumb);
-  const [driveThumbStage, setDriveThumbStage] = useState<'primary' | 'default' | 'lh3' | 'proxy'>('primary');
+  const [driveThumbStage, setDriveThumbStage] = useState<'primary' | 'default' | 'lh3'>('primary');
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -234,10 +235,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
     try {
       if (isDrive) {
         const driveV = video as IDriveVideo;
-        const dlUrl =
-          driveV.driveFileId && !driveV.driveFileId.startsWith('drive-')
-            ? `/api/drive/videos/${driveV.driveFileId}/chunk-stream`
-            : driveV.driveStreamUrl || driveV.driveViewUrl;
+        const dlUrl = driveDownloadUrl(driveV);
         if (dlUrl) {
           const a = document.createElement('a');
           a.href = dlUrl;
@@ -330,7 +328,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
               <div className="absolute inset-0 bg-[#131620] animate-pulse" />
             ) : null}
 
-            {/* Drive Thumbnail Image with canonical Drive default & proxy fallback */}
+            {/* Drive Thumbnail Image with direct provider fallback */}
             {thumbnailUrl && !imageError && (
               <img
                 src={thumbnailUrl}
@@ -354,14 +352,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
                     setDriveThumbStage('lh3');
                     setImageLoaded(false);
                     setThumbnailUrl(secondaryDriveThumb);
-                  } else if (
-                    driveThumbStage !== 'proxy' &&
-                    (defaultDriveThumb || thumbnailUrl.startsWith('http'))
-                  ) {
-                    const targetForProxy = defaultDriveThumb || thumbnailUrl;
-                    setDriveThumbStage('proxy');
-                    setImageLoaded(false);
-                    setThumbnailUrl(`/api/stream-proxy?url=${encodeURIComponent(targetForProxy)}`);
+
                   } else {
                     setImageError(true);
                   }

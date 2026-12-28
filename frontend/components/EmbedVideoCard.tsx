@@ -47,7 +47,7 @@ export const EmbedVideoCard: React.FC<EmbedVideoCardProps> = ({
 }) => {
   const [isFavorite, setIsFavorite] = useState<boolean>(Boolean(video.favorite));
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(video.thumbnailUrl || null);
-  const [triedProxy, setTriedProxy] = useState(false);
+
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
@@ -57,7 +57,7 @@ export const EmbedVideoCard: React.FC<EmbedVideoCardProps> = ({
 
   useEffect(() => {
     setThumbnailUrl(video.thumbnailUrl || null);
-    setTriedProxy(false);
+
     setImageLoaded(false);
     setImageError(false);
     setIsFavorite(Boolean(video.favorite));
@@ -153,14 +153,7 @@ export const EmbedVideoCard: React.FC<EmbedVideoCardProps> = ({
             referrerPolicy="no-referrer"
             onLoad={() => setImageLoaded(true)}
             onError={() => {
-              if (!triedProxy && thumbnailUrl.startsWith('http')) {
-                setTriedProxy(true);
-                setImageLoaded(false);
-                const refSuffix = video.sourceUrl ? `&ref=${encodeURIComponent(video.sourceUrl)}` : '';
-                setThumbnailUrl(`/api/stream-proxy?url=${encodeURIComponent(thumbnailUrl)}${refSuffix}`);
-              } else {
-                setImageError(true);
-              }
+              setImageError(true);
             }}
             className={`absolute inset-0 w-full h-full object-cover transition-all duration-200 group-hover:scale-[1.025] ${
               imageLoaded ? 'opacity-100' : 'opacity-0'

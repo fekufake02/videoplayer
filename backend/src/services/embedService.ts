@@ -223,6 +223,25 @@ function extractDirectMediaFromHtml(html: string, baseUrl: string): string | und
   return scoreMediaCandidate(unique[0]) > -50 ? unique[0] : undefined;
 }
 
+// Limit metadata reads even when the remote host ignores Range or mislabels a file.
+async function readMetadata(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let result = '';
+  try {
+    while (limit > 0) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      result += decoder.decode(value.subarray(0, limit), { stream: true });
+      limit -= value.byteLength;
+    }
+    return result + decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 function detectKnownPlatform(parsedUrl: URL): {
   platform: string;
   embedUrl?: string;
@@ -249,7 +268,7 @@ function detectKnownPlatform(parsedUrl: URL): {
   }
 
   // YouTube
-  if (host === 'youtube.com' || host === 'youtu.be' || host === 'music.youtube.com') {
+  if (host === 'youtube.com' || host === 'youtu.be' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
     let vidId = parsedUrl.searchParams.get('v') || '';
     if (!vidId && host === 'youtu.be') {
       vidId = parsedUrl.pathname.replace(/^\/+/, '').split('/')[0];
@@ -258,10 +277,10 @@ function detectKnownPlatform(parsedUrl: URL): {
       const m = parsedUrl.pathname.match(/\/(?:embed|shorts|live|v)\/([a-zA-Z0-9_-]{6,})/);
       if (m?.[1]) vidId = m[1];
     }
-    if (vidId) {
+    if (/^[\w-]{6,}$/.test(vidId)) {
       return {
         platform: 'YouTube',
-        embedUrl: `https://www.youtube.com/embed/${vidId}?autoplay=1&rel=0`,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${vidId}?autoplay=1&rel=0`,
         thumbnailUrl: `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg`,
         oEmbedEndpoint: `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vidId}`)}&format=json`,
         defaultTitle: `YouTube Video (${vidId})`,
@@ -270,13 +289,14 @@ function detectKnownPlatform(parsedUrl: URL): {
     }
   }
 
-  // Vimeo
   if (host === 'vimeo.com' || host === 'player.vimeo.com') {
     const m = parsedUrl.pathname.match(/\/(?:video\/)?(\d{5,})/);
     if (m?.[1]) {
+      const hash = parsedUrl.searchParams.get('h') || parsedUrl.pathname.split('/').pop();
+      const privateHash = hash && hash !== m[1] && /^[\w-]+$/.test(hash) ? '&h=' + hash : '';
       return {
         platform: 'Vimeo',
-        embedUrl: `https://player.vimeo.com/video/${m[1]}?autoplay=1`,
+        embedUrl: `https://player.vimeo.com/video/${m[1]}?autoplay=1${privateHash}`,
         oEmbedEndpoint: `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(`https://vimeo.com/${m[1]}`)}`,
         defaultTitle: `Vimeo Video (${m[1]})`,
         isOfficialIframeProvider: true,
@@ -284,7 +304,6 @@ function detectKnownPlatform(parsedUrl: URL): {
     }
   }
 
-  // Dailymotion
   if (host === 'dailymotion.com' || host === 'dai.ly') {
     const m = parsedUrl.pathname.match(/(?:\/video\/|\/embed\/video\/|^\/)([a-zA-Z0-9]+)/);
     if (m?.[1]) {
@@ -328,20 +347,21 @@ function detectKnownPlatform(parsedUrl: URL): {
   }
 
   // Google Drive
-  if (host === 'drive.google.com') {
-    const m = parsedUrl.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{15,})/) || [null, parsedUrl.searchParams.get('id') || ''];
-    if (m[1]) {
+  if (host === 'drive.google.com' || host === 'drive.usercontent.google.com') {
+    const m = parsedUrl.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{15,})/) || [null, parsedUrl.searchParams.get('id') || ''];
+    if (m[1] && /^[\w-]+$/.test(m[1])) {
+      const key = parsedUrl.searchParams.get('resourcekey');
+      const suffix = key ? '?resourcekey=' + encodeURIComponent(key) : '';
       return {
         platform: 'Google Drive',
-        embedUrl: `https://drive.google.com/file/d/${m[1]}/preview`,
+        embedUrl: `https://drive.google.com/file/d/${m[1]}/preview${suffix}`,
         thumbnailUrl: `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1280`,
-        defaultTitle: `Google Drive Video`,
+        defaultTitle: 'Google Drive Video',
         isOfficialIframeProvider: true,
       };
     }
   }
 
-  // Twitch
   if (host === 'twitch.tv' || host === 'clips.twitch.tv') {
     const vod = parsedUrl.pathname.match(/\/videos\/(\d+)/);
     if (vod?.[1]) {
@@ -449,7 +469,7 @@ export class EmbedService {
     }
 
     // 2. Scrape HTML page metadata & playable stream hints if not a direct binary file
-    if (!DIRECT_VIDEO_EXT_RE.test(parsedUrl.pathname)) {
+    if (!known.isOfficialIframeProvider && !DIRECT_VIDEO_EXT_RE.test(parsedUrl.pathname)) {
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
@@ -460,7 +480,8 @@ export class EmbedService {
           headers: {
             'User-Agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            Range: 'bytes=0-749999',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
             'Accept-Language': 'en-US,en;q=0.9',
           },
         });
@@ -468,9 +489,10 @@ export class EmbedService {
 
         const ctype = (resp.headers.get('content-type') || '').toLowerCase();
         if (ctype.startsWith('video/') || ctype.includes('mpegurl') || ctype.includes('mp2t')) {
+          await resp.body?.cancel();
           directMediaUrl = resp.url || sourceUrl;
         } else if (resp.ok && (ctype.includes('text/html') || ctype.includes('application/xhtml') || !ctype)) {
-          const html = (await resp.text()).slice(0, 750_000);
+          const html = await readMetadata(resp, 750_000);
           const finalSourceUrl = resp.url || sourceUrl;
           const jsonLd = extractJsonLdVideo(html);
 
@@ -587,7 +609,8 @@ export class EmbedService {
             'User-Agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
             Referer: sourceUrl,
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            Range: 'bytes=0-749999',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
             'Accept-Language': 'en-US,en;q=0.9',
           },
         });
@@ -595,9 +618,10 @@ export class EmbedService {
 
         const eCtype = (eResp.headers.get('content-type') || '').toLowerCase();
         if (eCtype.startsWith('video/') || eCtype.includes('mpegurl')) {
+          await eResp.body?.cancel();
           directMediaUrl = eResp.url || embedUrl;
         } else if (eResp.ok && (eCtype.includes('text/html') || eCtype.includes('xhtml') || !eCtype)) {
-          const embedHtml = (await eResp.text()).slice(0, 600_000);
+          const embedHtml = await readMetadata(eResp, 600_000);
           const extractedFromEmbed = extractDirectMediaFromHtml(embedHtml, eResp.url || embedUrl);
           if (extractedFromEmbed) {
             directMediaUrl = extractedFromEmbed;
@@ -637,7 +661,7 @@ export class EmbedService {
       }
     };
 
-    const effectiveEmbedUrl = embedUrl && !isSamePageAsSource(embedUrl) ? embedUrl : undefined;
+    const effectiveEmbedUrl = embedUrl && (known.isOfficialIframeProvider || !isSamePageAsSource(embedUrl)) ? embedUrl : undefined;
 
     let playbackType: ExtractedPlaybackType = 'iframe';
     if (effectiveEmbedUrl && directMediaUrl) {

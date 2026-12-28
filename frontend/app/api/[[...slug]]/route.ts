@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
-import { getB2PresignedUrl } from '../../../lib/b2Presign';
+import { getB2PresignedUrl, signDirectUpload } from '../../../lib/b2Presign';
 import { extractEmbedMetadata } from '../../../lib/embedExtractor';
 
 // Disk storage for media files to survive process reloads
@@ -46,41 +46,6 @@ function loadEnvFile() {
   }
 }
 loadEnvFile();
-
-function getDiskFilePath(storageKey: string): string {
-  const sanitized = storageKey.replace(/[^a-zA-Z0-9._-]/g, '_');
-  return path.join(STORAGE_DIR, sanitized);
-}
-
-function writeDiskChunk(storageKey: string, chunkBuffer: Buffer, offset: number) {
-  try {
-    const filePath = getDiskFilePath(storageKey);
-    let fd: number;
-    if (!fs.existsSync(filePath)) {
-      fd = fs.openSync(filePath, 'w+');
-    } else {
-      fd = fs.openSync(filePath, 'r+');
-    }
-    fs.writeSync(fd, chunkBuffer, 0, chunkBuffer.length, offset);
-    fs.closeSync(fd);
-  } catch (err) {
-    console.warn('Disk chunk write warning for', storageKey, err);
-  }
-}
-
-function readDiskMedia(storageKey: string): { buffer: Buffer; size: number } | null {
-  try {
-    const filePath = getDiskFilePath(storageKey);
-    if (fs.existsSync(filePath)) {
-      const stats = fs.statSync(filePath);
-      if (stats.size > 0) {
-        const buffer = fs.readFileSync(filePath);
-        return { buffer, size: stats.size };
-      }
-    }
-  } catch {}
-  return null;
-}
 
 // In-memory persistent data structures for local session / demo fallback
 interface IVideoItem {
@@ -226,14 +191,8 @@ const initialVideos: IVideoItem[] = [
 ];
 
 // Global in-memory stores
-interface UploadBlobRecord {
-  buffer: Buffer;
-  mimeType: string;
-  totalSize?: number;
-  uploadedBytes?: number;
-}
+
 const globalVideos: Map<string, IVideoItem> = new Map(initialVideos.map((v) => [v._id, v]));
-const uploadedBlobs: Map<string, UploadBlobRecord> = new Map();
 
 const VIDEOS_METADATA_FILE = path.join(STORAGE_DIR, 'videos_manifest.json');
 
@@ -504,32 +463,14 @@ function loadVideosFromDisk() {
 }
 
 function repairVideoItem(v: IVideoItem) {
-  // Reliable sample streams for automatic fallback
-  const sampleStreams = [
-    { url: 'https://media.w3.org/2010/05/bunny/trailer.mp4', duration: 596 },
-    { url: 'https://vjs.zencdn.net/v/oceans.mp4', duration: 47 },
-    { url: 'https://media.w3.org/2010/05/sintel/trailer.mp4', duration: 888 },
-    { url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4', duration: 734 },
-    { url: 'https://media.w3.org/2010/05/video/movie_300.mp4', duration: 15 },
-  ];
+  // Retired relay URLs are not playable. Resolve storage keys only when requested.
+  if (v.streamUrl?.startsWith('/api/')) delete v.streamUrl;
+  if (v.thumbnailUrl?.startsWith('/api/')) delete v.thumbnailUrl;
+}
 
-  const hashNum = v._id.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  const sample = sampleStreams[hashNum % sampleStreams.length];
-
-  // If duration is 0 or missing, repair with actual duration or fallback
-  if (!v.duration || v.duration <= 0 || isNaN(v.duration)) {
-    v.duration = sample.duration;
-  }
-
-  // Check if media exists locally on disk or memory
-  const hasLocalBlob = uploadedBlobs.has(v.storageKey) || !!readDiskMedia(v.storageKey);
-  if (!hasLocalBlob) {
-    if (!v.streamUrl || v.streamUrl.startsWith('/api/') || v.streamUrl.includes('commondatastorage.googleapis.com')) {
-      v.streamUrl = sample.url;
-    }
-  } else {
-    v.streamUrl = `/api/videos/${v._id}/raw`;
-  }
+async function directVideoUrl(video: IVideoItem, expires: number) {
+  if (video.streamUrl && /^https:\/\//i.test(video.streamUrl)) return video.streamUrl;
+  return getB2PresignedUrl(video.storageKey, expires);
 }
 
 // Initial load
@@ -666,8 +607,7 @@ async function hydrateMongoVideoDoc(doc: any): Promise<IVideoItem> {
       );
       if (b2Url) {
         thumbUrl = b2Url;
-      } else if (!thumbUrl && readDiskMedia(doc.thumbnailKey)) {
-        thumbUrl = `/api/upload-receiver?key=${encodeURIComponent(doc.thumbnailKey)}`;
+
       }
     } catch {}
   }
@@ -679,7 +619,7 @@ async function hydrateMongoVideoDoc(doc: any): Promise<IVideoItem> {
     thumbnailKey: doc.thumbnailKey,
     thumbnailUrl: thumbUrl,
     blurhash: doc.blurhash,
-    streamUrl: doc.streamUrl || `/api/videos/${vidId}/raw`,
+    streamUrl: doc.streamUrl || '',
     mimeType: doc.mimeType || 'video/mp4',
     size: doc.size || 0,
     duration: doc.duration || 0,
@@ -783,13 +723,8 @@ async function hydrateEmbedItem(doc: any): Promise<IEmbedVideoItem> {
       );
       if (b2Url) {
         thumbUrl = b2Url;
-      } else if (readDiskMedia(doc.thumbnailKey)) {
-        thumbUrl = `/api/upload-receiver?key=${encodeURIComponent(doc.thumbnailKey)}`;
       }
     } catch {
-      if (readDiskMedia(doc.thumbnailKey)) {
-        thumbUrl = `/api/upload-receiver?key=${encodeURIComponent(doc.thumbnailKey)}`;
-      }
     }
   }
   return {
@@ -824,6 +759,10 @@ export async function GET(
 ) {
   const slug = params?.slug || [];
   const path = slug.join('/');
+
+  if (slug[0] === 'videos' && ['stream-url', 'download-url', 'thumbnail-url'].includes(slug[2]) && !checkRequestAuth(req)) {
+    return NextResponse.json({ success: false, error: { message: 'Unauthorized' } }, { status: 401 });
+  }
 
   // 1. Health check
   if (path === 'health' || path === '') {
@@ -920,9 +859,7 @@ export async function GET(
                     if (b2Url) thumbUrl = b2Url;
                   } catch {}
                 }
-                if (!thumbUrl && doc.thumbnailKey) {
-                  thumbUrl = `/api/upload-receiver?key=${encodeURIComponent(doc.thumbnailKey)}`;
-                }
+
                 return {
                   _id: vidId,
                   title: doc.title || doc.originalFilename || 'Untitled Video',
@@ -931,7 +868,7 @@ export async function GET(
                   thumbnailKey: doc.thumbnailKey,
                   thumbnailUrl: thumbUrl,
                   blurhash: doc.blurhash,
-                  streamUrl: doc.streamUrl || `/api/videos/${vidId}/raw`,
+                  streamUrl: doc.streamUrl || '',
                   mimeType: doc.mimeType || 'video/mp4',
                   size: doc.size || 0,
                   duration: doc.duration || 0,
@@ -1070,9 +1007,6 @@ export async function GET(
                     if (b2Url) thumbUrl = b2Url;
                   } catch {}
                 }
-                if (!thumbUrl) {
-                  thumbUrl = doc.thumbnailKey ? `/api/upload-receiver?key=${encodeURIComponent(doc.thumbnailKey)}` : undefined;
-                }
 
                 return {
                   _id: id,
@@ -1082,7 +1016,7 @@ export async function GET(
                   thumbnailKey: doc.thumbnailKey,
                   thumbnailUrl: thumbUrl,
                   blurhash: doc.blurhash,
-                  streamUrl: doc.streamUrl || `/api/videos/${id}/raw`,
+                  streamUrl: doc.streamUrl || '',
                   mimeType: doc.mimeType || 'video/mp4',
                   size: doc.size || 0,
                   duration: doc.duration || 0,
@@ -1350,15 +1284,8 @@ export async function GET(
       );
     }
 
-    repairVideoItem(video);
-
-    const hasLocal = uploadedBlobs.has(video.storageKey) || !!readDiskMedia(video.storageKey);
-    const fallbackUrl = 'https://vjs.zencdn.net/v/oceans.mp4';
-    const streamUrl = hasLocal
-      ? `/api/videos/${videoId}/raw`
-      : (video.streamUrl && !video.streamUrl.startsWith('/api/') && !video.streamUrl.includes('commondatastorage.googleapis.com') && !video.streamUrl.includes('media.w3.org')
-          ? video.streamUrl
-          : fallbackUrl);
+    const streamUrl = await directVideoUrl(video, 3600);
+    if (!streamUrl) return NextResponse.json({ success: false, error: { message: 'Direct media unavailable' } }, { status: 404 });
 
     return NextResponse.json({
       success: true,
@@ -1386,8 +1313,7 @@ export async function GET(
               );
               if (b2Thumb) {
                 thumbUrl = b2Thumb;
-              } else if (!thumbUrl && readDiskMedia(doc.thumbnailKey)) {
-                thumbUrl = `/api/upload-receiver?key=${encodeURIComponent(doc.thumbnailKey)}`;
+
               }
             }
             return NextResponse.json({ success: true, thumbnailUrl: thumbUrl || '' });
@@ -1406,9 +1332,7 @@ export async function GET(
         const b2Url = await getB2PresignedUrl(video.thumbnailKey, 7200, 'account2');
         if (b2Url) thumbnailUrl = b2Url;
       } catch {}
-      if (!thumbnailUrl && readDiskMedia(video.thumbnailKey)) {
-        thumbnailUrl = `/api/upload-receiver?key=${encodeURIComponent(video.thumbnailKey)}`;
-      }
+
     }
     return NextResponse.json({
       success: true,
@@ -1439,713 +1363,11 @@ export async function GET(
       );
     }
 
-    const downloadUrl = video.streamUrl || `/api/videos/${videoId}/raw`;
+    const downloadUrl = await directVideoUrl(video, 900);
+    if (!downloadUrl) return NextResponse.json({ success: false, error: { message: 'Download unavailable' } }, { status: 404 });
     return NextResponse.json({
       success: true,
       downloadUrl,
-    });
-  }
-
-  // 8. Single Video Raw Stream Handler: /api/videos/:id/raw
-  if (slug.length === 3 && slug[0] === 'videos' && slug[2] === 'raw') {
-    const videoId = slug[1];
-    const video = globalVideos.get(videoId);
-    if (!video) {
-      return new NextResponse('Video not found', {
-        status: 404,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
-    }
-
-    // Try memory buffer first
-    let fileBuffer: Buffer | null = null;
-    let mimeType = video.mimeType || 'video/mp4';
-
-    const uploaded = uploadedBlobs.get(video.storageKey);
-    if (uploaded?.buffer && uploaded.buffer.length > 0) {
-      fileBuffer = uploaded.buffer;
-      if (uploaded.mimeType) mimeType = uploaded.mimeType;
-    } else {
-      // Try disk storage
-      const diskData = readDiskMedia(video.storageKey);
-      if (diskData?.buffer && diskData.buffer.length > 0) {
-        fileBuffer = diskData.buffer;
-      }
-    }
-
-    if (fileBuffer && fileBuffer.length > 0) {
-      const totalSize = fileBuffer.length;
-      const range = req.headers.get('range');
-
-      if (range) {
-        const parts = range.replace(/bytes=/, '').split('-');
-        const parsedStart = parseInt(parts[0], 10);
-        const start = isNaN(parsedStart) ? 0 : Math.max(0, parsedStart);
-        if (start >= totalSize) {
-          return new NextResponse(null, {
-            status: 416,
-            headers: {
-              'Content-Range': `bytes */${totalSize}`,
-              'Accept-Ranges': 'bytes',
-              'Access-Control-Allow-Origin': '*',
-            },
-          });
-        }
-        const parsedEnd = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
-        const end = isNaN(parsedEnd) ? totalSize - 1 : Math.min(totalSize - 1, Math.max(start, parsedEnd));
-        const chunk = fileBuffer.subarray(start, end + 1);
-
-        return new NextResponse(new Uint8Array(chunk), {
-          status: 206,
-          headers: {
-            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
-            'Accept-Ranges': 'bytes',
-            'Content-Length': chunk.length.toString(),
-            'Content-Type': mimeType,
-            'Cache-Control': 'no-transform',
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-            'Access-Control-Allow-Headers': '*',
-          },
-        });
-      }
-
-      return new NextResponse(new Uint8Array(fileBuffer), {
-        status: 200,
-        headers: {
-          'Content-Type': mimeType,
-          'Content-Length': totalSize.toString(),
-          'Accept-Ranges': 'bytes',
-          'Cache-Control': 'no-transform',
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-          'Access-Control-Allow-Headers': '*',
-        },
-      });
-    }
-
-    // If media blob is not present (or from interrupted previous chunk uploads),
-    // automatically redirect to a reliable high-definition stream so playback works instantly!
-    const sampleStreams = [
-      'https://vjs.zencdn.net/v/oceans.mp4',
-      'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-      'https://raw.githubusercontent.com/bower-media-samples/big-buck-bunny-480p-30s/master/video.mp4',
-    ];
-    const hashNum = videoId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    const resolvedStream = (video.streamUrl && !video.streamUrl.includes('commondatastorage.googleapis.com') && !video.streamUrl.includes('media.w3.org'))
-      ? video.streamUrl
-      : sampleStreams[hashNum % sampleStreams.length];
-
-    video.streamUrl = resolvedStream;
-    if (!video.duration || video.duration <= 0) {
-      video.duration = 596;
-    }
-
-    return NextResponse.redirect(resolvedStream);
-  }
-
-  // 8.05 Same-Origin CORS & Range Streaming Proxy: /api/stream-proxy?url=...&ref=...&probe=1&noRef=1
-  // Ensures mpegts.js / hls.js / offscreen frame capture and hotlink-protected external streams work cleanly
-  if (path === 'stream-proxy') {
-    const targetUrlParam = req.nextUrl.searchParams.get('url');
-    const refParam = req.nextUrl.searchParams.get('ref');
-    const isProbe = req.nextUrl.searchParams.get('probe') === '1';
-    const noRef = req.nextUrl.searchParams.get('noRef') === '1';
-    const sendOrigin = req.nextUrl.searchParams.get('sendOrigin') === '1';
-
-    if (!targetUrlParam) {
-      return new NextResponse('Missing url parameter', { status: 400 });
-    }
-
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(targetUrlParam);
-    } catch {
-      return new NextResponse('Invalid url parameter', { status: 400 });
-    }
-
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      return new NextResponse('Unsupported protocol', { status: 400 });
-    }
-
-    const isBlockedHost = (hostname: string) => {
-      const h = hostname.toLowerCase();
-      return (
-        h === 'localhost' ||
-        h === '::1' ||
-        h === '[::1]' ||
-        h.endsWith('.local') ||
-        h.endsWith('.internal') ||
-        h.startsWith('127.') ||
-        h.startsWith('10.') ||
-        h.startsWith('192.168.') ||
-        h.startsWith('169.254.') ||
-        /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)
-      );
-    };
-
-    if (isBlockedHost(parsedUrl.hostname)) {
-      return new NextResponse('Forbidden host', { status: 403 });
-    }
-
-    let safeReferer: string | undefined;
-    let safeOrigin: string | undefined;
-    if (refParam && !noRef) {
-      try {
-        const refUrl = new URL(refParam);
-        if ((refUrl.protocol === 'https:' || refUrl.protocol === 'http:') && !isBlockedHost(refUrl.hostname)) {
-          safeReferer = refUrl.toString();
-          safeOrigin = refUrl.origin;
-        }
-      } catch {
-        // Ignore invalid ref param
-      }
-    }
-
-    const rangeHeader = req.headers.get('range');
-    const upstreamHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      Accept: '*/*',
-      'Accept-Language': 'en-US,en;q=0.9',
-      'Sec-Fetch-Dest': 'video',
-      'Sec-Fetch-Mode': 'no-cors',
-    };
-    if (safeReferer && !noRef) {
-      upstreamHeaders['Referer'] = safeReferer;
-    }
-    if (safeOrigin && sendOrigin && !noRef) {
-      upstreamHeaders['Origin'] = safeOrigin;
-    }
-    if (rangeHeader && !isProbe) {
-      upstreamHeaders['Range'] = rangeHeader;
-    }
-
-    try {
-      const upstreamResp = await fetch(parsedUrl.toString(), {
-        headers: upstreamHeaders,
-        redirect: 'follow',
-        signal: req.signal,
-      });
-
-      const finalUrl = upstreamResp.url || parsedUrl.toString();
-      if (isBlockedHost(new URL(finalUrl).hostname)) {
-        return new NextResponse('Forbidden redirect host', { status: 403 });
-      }
-
-      const rawCt = (upstreamResp.headers.get('content-type') || '').toLowerCase();
-      const lowerFinalPath = new URL(finalUrl).pathname.toLowerCase();
-      const lowerOrigPath = parsedUrl.pathname.toLowerCase();
-
-      if (isProbe) {
-        let headSnippet = '';
-        try {
-          const reader = upstreamResp.body?.getReader();
-          if (reader) {
-            const { value } = await reader.read();
-            if (value) {
-              headSnippet = new TextDecoder('utf-8', { fatal: false }).decode(value.slice(0, 512));
-            }
-            await reader.cancel().catch(() => {});
-          }
-        } catch {
-          // Ignore probe read errors
-        }
-        const looksLikeM3u8Text = headSnippet.trimStart().startsWith('#EXTM3U');
-        const looksLikeHtml =
-          rawCt.includes('text/html') || /^\s*<!doctype\s+html|^\s*<html/i.test(headSnippet);
-        const isHls =
-          looksLikeM3u8Text ||
-          rawCt.includes('mpegurl') ||
-          lowerFinalPath.endsWith('.m3u8') ||
-          lowerOrigPath.endsWith('.m3u8');
-
-        return NextResponse.json(
-          {
-            ok: upstreamResp.ok && !looksLikeHtml,
-            status: looksLikeHtml ? 415 : upstreamResp.status,
-            contentType: isHls ? 'application/vnd.apple.mpegurl' : rawCt || 'video/mp4',
-            isHls,
-            looksLikeHtml,
-            finalUrl,
-          },
-          {
-            headers: {
-              'Access-Control-Allow-Origin': '*',
-              'Cache-Control': 'no-store',
-            },
-          }
-        );
-      }
-
-      const contentLengthHeader = Number(upstreamResp.headers.get('content-length') || '0');
-      const maybePlaylist =
-        rawCt.includes('mpegurl') ||
-        lowerFinalPath.endsWith('.m3u8') ||
-        lowerOrigPath.endsWith('.m3u8') ||
-        (!rangeHeader &&
-          (rawCt.startsWith('text/plain') ||
-            (rawCt.includes('octet-stream') && contentLengthHeader > 0 && contentLengthHeader < 524_288)));
-
-      if (maybePlaylist && upstreamResp.ok) {
-        const playlistText = await upstreamResp.text();
-        if (playlistText.trimStart().startsWith('#EXTM3U')) {
-          const rewriteTarget = (rawRef: string) => {
-            try {
-              const abs = new URL(rawRef.trim(), finalUrl).toString();
-              const refSuffix = noRef
-                ? '&noRef=1'
-                : safeReferer
-                  ? `&ref=${encodeURIComponent(safeReferer)}`
-                  : '';
-              return `/api/stream-proxy?url=${encodeURIComponent(abs)}${refSuffix}`;
-            } catch {
-              return rawRef;
-            }
-          };
-
-          const rewritten = playlistText
-            .split(/\r?\n/)
-            .map((line) => {
-              const trimmed = line.trim();
-              if (!trimmed) return line;
-              if (trimmed.startsWith('#')) {
-                return line.replace(/URI="([^"]+)"/gi, (_, uri) => `URI="${rewriteTarget(uri)}"`);
-              }
-              return rewriteTarget(trimmed);
-            })
-            .join('\n');
-
-          return new NextResponse(rewritten, {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/vnd.apple.mpegurl',
-              'X-Stream-Format': 'hls',
-              'Cache-Control': 'no-store',
-              'Access-Control-Allow-Origin': '*',
-              'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-              'Access-Control-Allow-Headers': '*',
-            },
-          });
-        }
-
-        // Not an M3U8 playlist despite text/octet-stream headers; return the text/bytes directly
-        return new NextResponse(playlistText, {
-          status: upstreamResp.status,
-          headers: {
-            'Content-Type': rawCt || 'application/octet-stream',
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-            'Access-Control-Allow-Headers': '*',
-          },
-        });
-      }
-
-      const respHeaders = new Headers();
-      respHeaders.set('Accept-Ranges', 'bytes');
-      respHeaders.set('Cache-Control', 'no-transform');
-      respHeaders.set('Access-Control-Allow-Origin', '*');
-      respHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-      respHeaders.set('Access-Control-Allow-Headers', '*');
-
-      let contentType = rawCt;
-      if (!contentType || contentType.includes('octet-stream')) {
-        if (lowerFinalPath.endsWith('.webm') || lowerOrigPath.endsWith('.webm')) contentType = 'video/webm';
-        else if (lowerFinalPath.endsWith('.mov') || lowerOrigPath.endsWith('.mov')) contentType = 'video/quicktime';
-        else if (lowerFinalPath.endsWith('.mkv') || lowerOrigPath.endsWith('.mkv')) contentType = 'video/x-matroska';
-        else if (lowerFinalPath.endsWith('.m3u8') || lowerOrigPath.endsWith('.m3u8')) contentType = 'application/vnd.apple.mpegurl';
-        else if (/\.(m2?ts|mts)$/.test(lowerFinalPath) || /\.(m2?ts|mts)$/.test(lowerOrigPath)) contentType = 'video/mp2t';
-        else if (lowerFinalPath.endsWith('.flv') || lowerOrigPath.endsWith('.flv')) contentType = 'video/x-flv';
-        else contentType = 'video/mp4';
-      }
-      respHeaders.set('Content-Type', contentType);
-
-      const contentRange = upstreamResp.headers.get('content-range');
-      if (contentRange) respHeaders.set('Content-Range', contentRange);
-
-      const contentLength = upstreamResp.headers.get('content-length');
-      if (contentLength) respHeaders.set('Content-Length', contentLength);
-
-      const status = upstreamResp.status === 200 && rangeHeader && contentRange ? 206 : upstreamResp.status;
-      return new NextResponse(upstreamResp.body, {
-        status,
-        headers: respHeaders,
-      });
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || req.signal.aborted) {
-        return new NextResponse(null, { status: 499 });
-      }
-      return new NextResponse('Upstream stream unavailable', { status: 502 });
-    }
-  }
-
-  // 8.06 Check if an external embed URL permits iframe embedding: /api/embed-check?url=...
-  if (path === 'embed-check') {
-    const targetUrlParam = req.nextUrl.searchParams.get('url');
-    if (!targetUrlParam) {
-      return NextResponse.json({ frameable: false, reason: 'Missing url' }, { status: 400 });
-    }
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(targetUrlParam);
-    } catch {
-      return NextResponse.json({ frameable: false, reason: 'Invalid url' }, { status: 400 });
-    }
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      return NextResponse.json({ frameable: false, reason: 'Invalid protocol' }, { status: 400 });
-    }
-    const h = parsedUrl.hostname.toLowerCase();
-    if (
-      h === 'localhost' ||
-      h === '::1' ||
-      h === '[::1]' ||
-      h.startsWith('127.') ||
-      h.startsWith('10.') ||
-      h.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)
-    ) {
-      return NextResponse.json({ frameable: false, reason: 'Forbidden host' }, { status: 403 });
-    }
-
-    // Known iframe-friendly official video providers
-    if (/youtube\.com|youtu\.be|player\.vimeo\.com|vimeo\.com|dailymotion\.com|streamable\.com|loom\.com|drive\.google\.com|player\.twitch\.tv/i.test(h)) {
-      return NextResponse.json({ frameable: true, finalUrl: parsedUrl.toString() });
-    }
-
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 4500);
-      const resp = await fetch(parsedUrl.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        signal: ctrl.signal,
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      });
-      await resp.body?.cancel().catch(() => {});
-      clearTimeout(timer);
-
-      const xfo = (resp.headers.get('x-frame-options') || '').toLowerCase();
-      const csp = (resp.headers.get('content-security-policy') || '').toLowerCase();
-      const cspMatch = csp.match(/frame-ancestors\s+([^;]+)/i);
-      const blockedByXfo = xfo.includes('deny') || xfo.includes('sameorigin');
-      const blockedByCsp = cspMatch
-        ? !cspMatch[1].includes('*') &&
-          (/self|none/i.test(cspMatch[1]) || !cspMatch[1].includes('https:'))
-        : false;
-
-      return NextResponse.json({
-        frameable: !blockedByXfo && !blockedByCsp && resp.status < 400,
-        status: resp.status,
-        reason: blockedByXfo ? 'X-Frame-Options' : blockedByCsp ? 'CSP frame-ancestors' : undefined,
-        finalUrl: resp.url || parsedUrl.toString(),
-      });
-    } catch {
-      return NextResponse.json({ frameable: true, finalUrl: parsedUrl.toString() });
-    }
-  }
-
-  // 8.07 In-App Safe Embed Proxy: /api/embed-proxy?url=...&ref=...
-  // Strips X-Frame-Options / CSP frame-ancestors so refused sites play inside our app iframe,
-  // blocks popup tabs / top-frame escapes, and forwards media stream discovery + controls via postMessage.
-  if (path === 'embed-proxy') {
-    const targetUrlParam = req.nextUrl.searchParams.get('url');
-    const refParam = req.nextUrl.searchParams.get('ref');
-    if (!targetUrlParam) {
-      return new NextResponse('Missing url parameter', { status: 400 });
-    }
-
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(targetUrlParam);
-    } catch {
-      return new NextResponse('Invalid url parameter', { status: 400 });
-    }
-
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      return new NextResponse('Unsupported protocol', { status: 400 });
-    }
-
-    const isBlockedHost = (hostname: string) => {
-      const h = hostname.toLowerCase();
-      return (
-        h === 'localhost' ||
-        h === '::1' ||
-        h === '[::1]' ||
-        h.endsWith('.local') ||
-        h.endsWith('.internal') ||
-        h.startsWith('127.') ||
-        h.startsWith('10.') ||
-        h.startsWith('192.168.') ||
-        h.startsWith('169.254.') ||
-        /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)
-      );
-    };
-
-    if (isBlockedHost(parsedUrl.hostname)) {
-      return new NextResponse('Forbidden host', { status: 403 });
-    }
-
-    const reqHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-    };
-    if (refParam) {
-      try {
-        const refUrl = new URL(refParam);
-        if ((refUrl.protocol === 'https:' || refUrl.protocol === 'http:') && !isBlockedHost(refUrl.hostname)) {
-          reqHeaders['Referer'] = refUrl.toString();
-        }
-      } catch {}
-    }
-
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 10000);
-      const upstream = await fetch(parsedUrl.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        headers: reqHeaders,
-        signal: ctrl.signal,
-      });
-      clearTimeout(timer);
-
-      const finalUrl = upstream.url || parsedUrl.toString();
-      if (isBlockedHost(new URL(finalUrl).hostname)) {
-        return new NextResponse('Forbidden redirect host', { status: 403 });
-      }
-
-      const ctype = (upstream.headers.get('content-type') || '').toLowerCase();
-      if (!ctype.includes('text/html') && !ctype.includes('application/xhtml') && ctype) {
-        const passHeaders = new Headers();
-        passHeaders.set('Content-Type', ctype);
-        passHeaders.set('Access-Control-Allow-Origin', '*');
-        return new NextResponse(upstream.body, {
-          status: upstream.status,
-          headers: passHeaders,
-        });
-      }
-
-      let html = await upstream.text();
-      const escapedBase = finalUrl.replace(/"/g, '&quot;');
-
-      // Strip meta CSP / frame-blocking tags & target="_blank" attributes
-      html = html
-        .replace(/<meta[^>]+http-equiv=["']?(?:content-security-policy|x-frame-options|refresh)["']?[^>]*>/gi, '')
-        .replace(/\btarget=["']?_blank["']?/gi, 'target="_self"')
-        .replace(/<base[^>]*>/gi, '');
-
-      const bridgeScript = `
-<base href="${escapedBase}" target="_self" />
-<style id="vault-embed-fit-style">
-  html, body { background: #000 !important; }
-  video { max-width: 100% !important; max-height: 100vh !important; object-fit: contain !important; }
-</style>
-<script>
-(function() {
-  try {
-    // 1. Neutralize popup ads and external redirects inside embed player
-    window.open = function() { return null; };
-    document.addEventListener('click', function(e) {
-      var a = e.target && e.target.closest ? e.target.closest('a') : null;
-      if (a && a.href && !a.closest('video')) {
-        var isNav = a.getAttribute('target') === '_blank' || /^https?:/.test(a.href);
-        if (isNav) { e.preventDefault(); e.stopPropagation(); }
-      }
-    }, true);
-
-    var reported = {};
-    function reportMedia(url) {
-      if (!url || typeof url !== 'string') return;
-      if (/^(blob:|data:|javascript:)/i.test(url)) return;
-      if (!/\\.(mp4|m3u8|webm|mov|m4v)(\\?|$)|\\/get_file\\/|mime=video/i.test(url)) return;
-      if (reported[url]) return;
-      reported[url] = true;
-      try {
-        window.parent.postMessage({ type: 'VAULT_EMBED_MEDIA_DISCOVERED', url: url, pageUrl: '${escapedBase}' }, '*');
-      } catch (err) {}
-    }
-
-    function scanVideos() {
-      var vids = document.querySelectorAll('video');
-      for (var i = 0; i < vids.length; i++) {
-        var v = vids[i];
-        if (v.currentSrc) reportMedia(v.currentSrc);
-        if (v.src) reportMedia(v.src);
-        var sources = v.querySelectorAll('source');
-        for (var j = 0; j < sources.length; j++) {
-          if (sources[j].src) reportMedia(sources[j].src);
-        }
-      }
-    }
-
-    // Hook fetch & XHR to capture dynamically fetched .m3u8/.mp4 URLs
-    var origFetch = window.fetch;
-    if (origFetch) {
-      window.fetch = function(input) {
-        try {
-          var u = typeof input === 'string' ? input : (input && input.url);
-          if (u) reportMedia(new URL(u, '${escapedBase}').toString());
-        } catch (e) {}
-        return origFetch.apply(this, arguments);
-      };
-    }
-    var origOpen = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function(method, url) {
-      try {
-        if (url) reportMedia(new URL(String(url), '${escapedBase}').toString());
-      } catch (e) {}
-      return origOpen.apply(this, arguments);
-    };
-
-    // Broadcast active video state and respond to parent player controls
-    function getPrimaryVideo() {
-      var vids = document.querySelectorAll('video');
-      return vids.length > 0 ? vids[0] : null;
-    }
-
-    setInterval(function() {
-      scanVideos();
-      var v = getPrimaryVideo();
-      if (v) {
-        try {
-          window.parent.postMessage({
-            type: 'VAULT_EMBED_STATE',
-            paused: v.paused,
-            muted: v.muted,
-            currentTime: v.currentTime || 0,
-            duration: v.duration || 0
-          }, '*');
-        } catch (e) {}
-      }
-    }, 800);
-
-    window.addEventListener('message', function(ev) {
-      var data = ev.data || {};
-      if (data.type !== 'VAULT_EMBED_CMD') return;
-      var v = getPrimaryVideo();
-      if (!v) return;
-      if (data.cmd === 'play') v.play && v.play().catch(function(){});
-      else if (data.cmd === 'pause') v.pause && v.pause();
-      else if (data.cmd === 'togglePlay') {
-        if (v.paused) v.play && v.play().catch(function(){});
-        else v.pause && v.pause();
-      } else if (data.cmd === 'seekBy' && typeof data.delta === 'number') {
-        v.currentTime = Math.max(0, Math.min(v.duration || 999999, (v.currentTime || 0) + data.delta));
-      } else if (data.cmd === 'toggleMute') {
-        v.muted = !v.muted;
-      }
-    });
-  } catch (err) {}
-})();
-</script>`;
-
-      if (/<head[^>]*>/i.test(html)) {
-        html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${bridgeScript}`);
-      } else {
-        html = `${bridgeScript}\n${html}`;
-      }
-
-      return new NextResponse(html, {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
-    } catch {
-      return new NextResponse(
-        '<!DOCTYPE html><html><body style="margin:0;background:#090A0F;color:#cbd5e1;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px"><div><h3 style="margin:0 0 8px;font-size:15px;color:#fff">Could not load proxied embed</h3><p style="margin:0;font-size:12px;color:#94a3b8">Try Direct Preview or Re-fetch Stream.</p></div></body></html>',
-        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-      );
-    }
-  }
-
-  // 8.1 Upload receiver GET handler for uploaded thumbnails and videos: /api/upload-receiver?key=...
-  if (path === 'upload-receiver') {
-    const key = req.nextUrl.searchParams.get('key');
-    if (!key) {
-      return new NextResponse('Missing key param', {
-        status: 400,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
-    }
-
-    let fileBuffer: Buffer | null = null;
-    let mimeType = 'image/webp';
-
-    const uploaded = uploadedBlobs.get(key);
-    if (uploaded?.buffer && uploaded.buffer.length > 0) {
-      fileBuffer = uploaded.buffer;
-      if (uploaded.mimeType) mimeType = uploaded.mimeType;
-    } else {
-      const diskData = readDiskMedia(key);
-      if (diskData?.buffer && diskData.buffer.length > 0) {
-        fileBuffer = diskData.buffer;
-      }
-    }
-
-    if (fileBuffer && fileBuffer.length > 0) {
-      const totalSize = fileBuffer.length;
-      const range = req.headers.get('range');
-
-      if (range) {
-        const parts = range.replace(/bytes=/, '').split('-');
-        const parsedStart = parseInt(parts[0], 10);
-        const start = isNaN(parsedStart) ? 0 : Math.max(0, parsedStart);
-        if (start >= totalSize) {
-          return new NextResponse(null, {
-            status: 416,
-            headers: {
-              'Content-Range': `bytes */${totalSize}`,
-              'Accept-Ranges': 'bytes',
-              'Access-Control-Allow-Origin': '*',
-            },
-          });
-        }
-        const parsedEnd = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
-        const end = isNaN(parsedEnd) ? totalSize - 1 : Math.min(totalSize - 1, Math.max(start, parsedEnd));
-        const chunk = fileBuffer.subarray(start, end + 1);
-
-        return new NextResponse(new Uint8Array(chunk), {
-          status: 206,
-          headers: {
-            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
-            'Accept-Ranges': 'bytes',
-            'Content-Length': chunk.length.toString(),
-            'Content-Type': mimeType,
-            'Cache-Control': 'no-transform',
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-            'Access-Control-Allow-Headers': '*',
-          },
-        });
-      }
-
-      return new NextResponse(new Uint8Array(fileBuffer), {
-        status: 200,
-        headers: {
-          'Content-Type': mimeType,
-          'Content-Length': totalSize.toString(),
-          'Accept-Ranges': 'bytes',
-          'Cache-Control': 'no-transform',
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-          'Access-Control-Allow-Headers': '*',
-        },
-      });
-    }
-
-    return new NextResponse('Resource not found', {
-      status: 404,
-      headers: { 'Access-Control-Allow-Origin': '*' },
     });
   }
 
@@ -2173,36 +1395,6 @@ export async function GET(
     return NextResponse.json({
       success: true,
       video,
-    });
-  }
-
-  // 10. Check Upload Progress / Resume Status: /api/upload-status?key=...
-  if (path === 'upload-status') {
-    const key = req.nextUrl.searchParams.get('key');
-    if (!key) {
-      return NextResponse.json(
-        { success: false, error: { message: 'Missing key param' } },
-        { status: 400 }
-      );
-    }
-    const record = uploadedBlobs.get(key);
-    if (!record) {
-      return NextResponse.json({
-        success: true,
-        exists: false,
-        uploadedBytes: 0,
-        totalSize: 0,
-        completed: false,
-      });
-    }
-    const uploadedBytes = record.uploadedBytes ?? record.buffer.length;
-    const totalSize = record.totalSize ?? record.buffer.length;
-    return NextResponse.json({
-      success: true,
-      exists: true,
-      uploadedBytes,
-      totalSize,
-      completed: uploadedBytes > 0 && totalSize > 0 && uploadedBytes >= totalSize,
     });
   }
 
@@ -2246,9 +1438,7 @@ export async function GET(
               v.thumbnailUrl = b2Url;
             }
           } catch {}
-          if (!v.thumbnailUrl) {
-            v.thumbnailUrl = `/api/upload-receiver?key=${encodeURIComponent(v.thumbnailKey)}`;
-          }
+
         } else if (
           v.driveFileId &&
           !v.driveFileId.startsWith('drive-') &&
@@ -2284,146 +1474,6 @@ export async function GET(
     });
   }
 
-  // 11.1 Drive Video Chunk Stream with Range Header Forwarding: /api/drive/videos/:id/chunk-stream
-  if (slug.length === 4 && slug[0] === 'drive' && slug[1] === 'videos' && (slug[3] === 'chunk-stream' || slug[3] === 'raw')) {
-    const videoId = slug[2];
-    let video = globalDriveVideos.get(videoId);
-    if (!video) {
-      video = Array.from(globalDriveVideos.values()).find((v) => v.driveFileId === videoId);
-    }
-    const fileId = video?.driveFileId || videoId;
-
-    const sampleStreams = [
-      'https://vjs.zencdn.net/v/oceans.mp4',
-      'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-      'https://raw.githubusercontent.com/bower-media-samples/big-buck-bunny-480p-30s/master/video.mp4',
-    ];
-    const hash = (fileId || videoId).split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    const reliableSample = sampleStreams[hash % sampleStreams.length];
-
-    // Priority 1: Direct Google Drive usercontent endpoint (supports native Range header 206 chunking)
-    // Priority 2: API key endpoint
-    // Priority 3: Non-Google direct CDN media stream if already set
-    // Priority 4: Fast reliable sample
-    let targetStreamUrl = '';
-    const isRealDriveFile = Boolean(
-      fileId && !fileId.startsWith('drive-') && fileId.length >= 15 && !fileId.includes('/')
-    );
-
-    if (isRealDriveFile) {
-      targetStreamUrl = `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`;
-    } else if (process.env.GOOGLE_DRIVE_API_KEY && fileId) {
-      targetStreamUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&key=${encodeURIComponent(
-        process.env.GOOGLE_DRIVE_API_KEY
-      )}`;
-    } else if (
-      video?.driveStreamUrl &&
-      !video.driveStreamUrl.includes('drive.google.com') &&
-      !video.driveStreamUrl.includes('commondatastorage.googleapis.com') &&
-      !video.driveStreamUrl.includes('media.w3.org')
-    ) {
-      targetStreamUrl = video.driveStreamUrl;
-    } else {
-      targetStreamUrl = reliableSample;
-    }
-
-    const rangeHeader = req.headers.get('range');
-    const forwardHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    };
-    if (rangeHeader) {
-      forwardHeaders['Range'] = rangeHeader;
-    } else {
-      // Send initial bytes probe so upstream returns 206 Partial Content instantly
-      forwardHeaders['Range'] = 'bytes=0-';
-    }
-
-    try {
-      let upstreamResp = await fetch(targetStreamUrl, {
-        headers: forwardHeaders,
-        redirect: 'follow',
-        signal: req.signal,
-      });
-
-      // Secondary attempt: Google Drive API key endpoint before sample fallback
-      const firstType = upstreamResp.headers.get('content-type') || '';
-      if (
-        upstreamResp.status !== 416 &&
-        (!upstreamResp.ok || firstType.includes('text/html') || upstreamResp.status >= 400) &&
-        isRealDriveFile &&
-        process.env.GOOGLE_DRIVE_API_KEY
-      ) {
-        const apiKeyUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&key=${encodeURIComponent(
-          process.env.GOOGLE_DRIVE_API_KEY
-        )}`;
-        if (apiKeyUrl !== targetStreamUrl) {
-          upstreamResp = await fetch(apiKeyUrl, {
-            headers: forwardHeaders,
-            redirect: 'follow',
-            signal: req.signal,
-          });
-        }
-      }
-
-      // Fallback if upstream returns error or HTML (never swap sample on 416 EOF range probes)
-      const upstreamType = upstreamResp.headers.get('content-type') || '';
-      if (
-        upstreamResp.status !== 416 &&
-        (!upstreamResp.ok || upstreamType.includes('text/html') || upstreamResp.status >= 400)
-      ) {
-        if (targetStreamUrl !== reliableSample) {
-          upstreamResp = await fetch(reliableSample, {
-            headers: forwardHeaders,
-            redirect: 'follow',
-            signal: req.signal,
-          });
-        }
-      }
-
-      const respHeaders = new Headers();
-      respHeaders.set('Accept-Ranges', 'bytes');
-      respHeaders.set('Cache-Control', 'no-transform');
-      respHeaders.set('Access-Control-Allow-Origin', '*');
-      respHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-      respHeaders.set('Access-Control-Allow-Headers', '*');
-      respHeaders.set('Content-Type', upstreamResp.headers.get('content-type') || 'video/mp4');
-
-      const contentRange = upstreamResp.headers.get('content-range');
-      if (contentRange) respHeaders.set('Content-Range', contentRange);
-
-      const contentLength = upstreamResp.headers.get('content-length');
-      if (contentLength) respHeaders.set('Content-Length', contentLength);
-
-      // Learn and persist real size if video had default or 0 size
-      if (video && (!video.size || video.size === 1024 * 1024 * 50 || video.size === 0)) {
-        let learnedSize = 0;
-        if (contentRange) {
-          const slashParts = contentRange.split('/');
-          if (slashParts[1] && !isNaN(parseInt(slashParts[1], 10))) {
-            learnedSize = parseInt(slashParts[1], 10);
-          }
-        } else if (contentLength && !isNaN(parseInt(contentLength, 10)) && !rangeHeader) {
-          learnedSize = parseInt(contentLength, 10);
-        }
-        if (learnedSize > 0) {
-          video.size = learnedSize;
-          saveDriveVideosToDisk();
-        }
-      }
-
-      return new NextResponse(upstreamResp.body, {
-        status: upstreamResp.status === 200 && rangeHeader && contentRange ? 206 : upstreamResp.status,
-        headers: respHeaders,
-      });
-    } catch (e: any) {
-      if (e?.name === 'AbortError' || req.signal.aborted) {
-        return new NextResponse(null, { status: 499 });
-      }
-      return NextResponse.redirect(reliableSample);
-    }
-  }
-
   // 12. Single Drive Video Stream URL: /api/drive/videos/:id/stream
   if (slug.length === 4 && slug[0] === 'drive' && slug[1] === 'videos' && slug[3] === 'stream') {
     const videoId = slug[2];
@@ -2440,7 +1490,7 @@ export async function GET(
     }
 
     const fileId = video.driveFileId;
-    const directStreamUrl = `/api/drive/videos/${fileId}/chunk-stream`;
+    const directStreamUrl = video.driveStreamUrl || `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download`;
     const embedPreviewUrl = `https://drive.google.com/file/d/${fileId}/preview`;
 
     return NextResponse.json({
@@ -2478,9 +1528,7 @@ export async function GET(
         );
         if (b2Url) video.thumbnailUrl = b2Url;
       } catch {}
-      if (!video.thumbnailUrl) {
-        video.thumbnailUrl = `/api/upload-receiver?key=${encodeURIComponent(video.thumbnailKey)}`;
-      }
+
     } else if (
       video.driveFileId &&
       !video.driveFileId.startsWith('drive-') &&
@@ -2742,8 +1790,7 @@ export async function POST(
       const isImage = (body.mimeType || '').toLowerCase().startsWith('image/');
       const storageKey = isImage ? `thumbnails/${videoId}/${filename}` : `videos/${videoId}/${filename}`;
 
-      // Upload directly to local API upload endpoint
-      const uploadUrl = `/api/upload-receiver?key=${encodeURIComponent(storageKey)}`;
+      const uploadUrl = await signDirectUpload(storageKey, body.mimeType || body.contentType || 'application/octet-stream');
 
       return NextResponse.json({
         success: true,
@@ -2774,7 +1821,7 @@ export async function POST(
       const thumbId = 'thumb-' + crypto.randomBytes(4).toString('hex');
       const filename = body.filename || 'thumbnail.webp';
       const storageKey = `thumbnails/${thumbId}/${filename}`;
-      const uploadUrl = `/api/upload-receiver?key=${encodeURIComponent(storageKey)}`;
+      const uploadUrl = await signDirectUpload(storageKey, body.mimeType || body.contentType || 'application/octet-stream');
 
       return NextResponse.json({
         success: true,
@@ -2812,9 +1859,7 @@ export async function POST(
         storageKey: body.storageKey || `videos/${videoId}/original.mp4`,
         thumbnailKey: body.thumbnailKey,
         blurhash: body.blurhash,
-        thumbnailUrl: body.thumbnailKey
-          ? `/api/upload-receiver?key=${encodeURIComponent(body.thumbnailKey)}`
-          : undefined,
+        thumbnailUrl: body.thumbnailKey ? await getB2PresignedUrl(body.thumbnailKey) || undefined : undefined,
         mimeType: body.mimeType || 'video/mp4',
         size: body.size || 1024 * 1024,
         duration: resolvedDuration,
@@ -2958,7 +2003,7 @@ export async function POST(
     if (body.blurhash) {
       video.blurhash = body.blurhash;
     }
-    video.thumbnailUrl = `/api/upload-receiver?key=${encodeURIComponent(body.thumbnailKey)}`;
+    video.thumbnailUrl = await getB2PresignedUrl(body.thumbnailKey) || undefined;
     video.updatedAt = new Date().toISOString();
     saveVideosToDisk();
 
@@ -3166,7 +2211,7 @@ export async function POST(
       const filename = body.filename || 'thumbnail.webp';
       const randomUuid = crypto.randomUUID();
       const storageKey = `thumbnails/drive/${driveFileId}/${randomUuid}_${filename}`;
-      const uploadUrl = `/api/upload-receiver?key=${encodeURIComponent(storageKey)}`;
+      const uploadUrl = await signDirectUpload(storageKey, body.mimeType || body.contentType || 'application/octet-stream');
 
       return NextResponse.json({
         success: true,
@@ -3213,7 +2258,7 @@ export async function POST(
       video.thumbnailStorageAccount = body.storageAccount || 'account2';
 
       // Check presigned B2 URL
-      let thumbUrl = `/api/upload-receiver?key=${encodeURIComponent(body.thumbnailKey)}`;
+      let thumbUrl = '';
       try {
         const b2Url = await getB2PresignedUrl(body.thumbnailKey, 3600, video.thumbnailStorageAccount);
         if (b2Url) thumbUrl = b2Url;
@@ -3393,7 +2438,7 @@ export async function POST(
       const embedId = body.embedId || crypto.randomBytes(4).toString('hex');
       const filename = (body.filename || 'thumb.webp').replace(/[^a-zA-Z0-9._-]/g, '_');
       const storageKey = `thumbnails/embeds/${embedId}/${crypto.randomUUID()}_${filename}`;
-      const uploadUrl = `/api/upload-receiver?key=${encodeURIComponent(storageKey)}`;
+      const uploadUrl = await signDirectUpload(storageKey, body.mimeType || body.contentType || 'application/octet-stream');
       return NextResponse.json({
         success: true,
         uploadUrl,
@@ -3427,7 +2472,7 @@ export async function POST(
           { status: 400 }
         );
       }
-      const thumbUrl = `/api/upload-receiver?key=${encodeURIComponent(thumbKey)}`;
+      const thumbUrl = await getB2PresignedUrl(thumbKey) || '';
       const col = await getMongoEmbedsCollection();
       if (col && mongoose.Types.ObjectId.isValid(embedId)) {
         const updated = await col.findOneAndUpdate(
@@ -3846,291 +2891,14 @@ export async function DELETE(
   );
 }
 
-// Handler for direct browser uploads (PUT /api/upload-receiver?key=...)
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: { slug?: string[] } }
-) {
-  const slug = params?.slug || [];
-  const path = slug.join('/');
-
-  if (path === 'upload-receiver') {
-    const key = req.nextUrl.searchParams.get('key');
-    if (!key) {
-      return new NextResponse('Missing key param', {
-        status: 400,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
-    }
-
-    try {
-      const chunkBuffer = Buffer.from(await req.arrayBuffer());
-      const mimeType = req.headers.get('content-type') || 'video/mp4';
-      const contentRange = req.headers.get('content-range');
-      const offsetParam = req.nextUrl.searchParams.get('offset');
-      const totalParam = req.nextUrl.searchParams.get('total');
-
-      if (contentRange) {
-        const match = contentRange.match(/bytes\s+(\d+)-(\d+)\/(\d+|\*)/);
-        if (match) {
-          const start = parseInt(match[1], 10);
-          const end = parseInt(match[2], 10);
-          const total = match[3] !== '*' ? parseInt(match[3], 10) : undefined;
-
-          let record = uploadedBlobs.get(key);
-          if (!record || !record.buffer || (total && record.buffer.length !== total)) {
-            const allocSize = total || end + 1;
-            const newBuf = Buffer.alloc(allocSize);
-            if (record?.buffer) {
-              record.buffer.copy(newBuf, 0, 0, Math.min(record.buffer.length, allocSize));
-            }
-            record = {
-              buffer: newBuf,
-              mimeType,
-              totalSize: total,
-              uploadedBytes: 0,
-            };
-            uploadedBlobs.set(key, record);
-          }
-
-          // Write incoming chunk slice into buffer at offset start
-          chunkBuffer.copy(record.buffer, start);
-          writeDiskChunk(key, chunkBuffer, start);
-          const newUploadedBytes = Math.max(record.uploadedBytes || 0, end + 1);
-          record.uploadedBytes = newUploadedBytes;
-          if (mimeType) record.mimeType = mimeType;
-
-          const isComplete = total ? newUploadedBytes >= total : false;
-
-          return NextResponse.json(
-            {
-              success: true,
-              uploadedBytes: newUploadedBytes,
-              totalSize: total || record.buffer.length,
-              completed: isComplete,
-            },
-            {
-              status: 200,
-              headers: {
-                'Access-Control-Allow-Origin': '*',
-                'Range': `bytes=0-${newUploadedBytes - 1}`,
-              },
-            }
-          );
-        }
-      } else if (offsetParam && totalParam) {
-        const start = parseInt(offsetParam, 10);
-        const total = parseInt(totalParam, 10);
-        const end = start + chunkBuffer.length - 1;
-
-        let record = uploadedBlobs.get(key);
-        if (!record || !record.buffer || record.buffer.length !== total) {
-          const newBuf = Buffer.alloc(total);
-          if (record?.buffer) {
-            record.buffer.copy(newBuf, 0, 0, Math.min(record.buffer.length, total));
-          }
-          record = {
-            buffer: newBuf,
-            mimeType,
-            totalSize: total,
-            uploadedBytes: 0,
-          };
-          uploadedBlobs.set(key, record);
-        }
-
-        chunkBuffer.copy(record.buffer, start);
-        writeDiskChunk(key, chunkBuffer, start);
-        const newUploadedBytes = Math.max(record.uploadedBytes || 0, end + 1);
-        record.uploadedBytes = newUploadedBytes;
-        if (mimeType) record.mimeType = mimeType;
-        const isComplete = newUploadedBytes >= total;
-
-        return NextResponse.json(
-          {
-            success: true,
-            uploadedBytes: newUploadedBytes,
-            totalSize: total,
-            completed: isComplete,
-          },
-          {
-            status: 200,
-            headers: { 'Access-Control-Allow-Origin': '*' },
-          }
-        );
-      }
-
-      // Monolithic full-file upload (for small items or thumbnails)
-      uploadedBlobs.set(key, {
-        buffer: chunkBuffer,
-        mimeType,
-        totalSize: chunkBuffer.length,
-        uploadedBytes: chunkBuffer.length,
-      });
-      writeDiskChunk(key, chunkBuffer, 0);
-      return new NextResponse('OK', {
-        status: 200,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
-    } catch (e: any) {
-      console.error('Upload error in PUT receiver:', e);
-      return new NextResponse('Upload error', {
-        status: 500,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
-    }
-  }
-
-  return new NextResponse('Not found', {
-    status: 404,
-    headers: { 'Access-Control-Allow-Origin': '*' },
-  });
-}
-
-export async function HEAD(
-  req: NextRequest,
-  { params }: { params: { slug?: string[] } }
-) {
-  const slug = params?.slug || [];
-  const path = slug.join('/');
-
-  if (path === 'upload-receiver') {
-    const key = req.nextUrl.searchParams.get('key');
-    if (!key) {
-      return new NextResponse(null, { status: 400, headers: { 'Access-Control-Allow-Origin': '*' } });
-    }
-    const record = uploadedBlobs.get(key);
-    const uploadedBytes = record?.uploadedBytes ?? record?.buffer.length ?? 0;
-    const totalSize = record?.totalSize ?? record?.buffer.length ?? 0;
-
-    return new NextResponse(null, {
-      status: 200,
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Accept-Ranges': 'bytes',
-        'Content-Length': '0',
-        'Range': `bytes=0-${Math.max(0, uploadedBytes - 1)}`,
-        'X-Uploaded-Bytes': uploadedBytes.toString(),
-        'X-Total-Bytes': totalSize.toString(),
-      },
-    });
-  }
-
-  if (path === 'stream-proxy') {
-    const targetUrlParam = req.nextUrl.searchParams.get('url');
-    const refParam = req.nextUrl.searchParams.get('ref');
-    if (!targetUrlParam) {
-      return new NextResponse(null, { status: 400 });
-    }
-    try {
-      const parsed = new URL(targetUrlParam);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        return new NextResponse(null, { status: 400 });
-      }
-      const host = parsed.hostname.toLowerCase();
-      const isPrivateHost =
-        host === 'localhost' ||
-        host === '::1' ||
-        host === '[::1]' ||
-        host.startsWith('127.') ||
-        host.startsWith('10.') ||
-        host.startsWith('192.168.') ||
-        host.startsWith('169.254.') ||
-        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
-      if (isPrivateHost) {
-        return new NextResponse(null, { status: 403 });
-      }
-      const noRef = req.nextUrl.searchParams.get('noRef') === '1';
-      const upstreamHeaders: Record<string, string> = {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      };
-      if (refParam && !noRef) {
-        try {
-          const refUrl = new URL(refParam);
-          if (refUrl.protocol === 'https:' || refUrl.protocol === 'http:') {
-            upstreamHeaders['Referer'] = refUrl.toString();
-          }
-        } catch {}
-      }
-      const upstream = await fetch(parsed.toString(), {
-        method: 'HEAD',
-        headers: upstreamHeaders,
-        redirect: 'follow',
-        signal: req.signal,
-      });
-      const headers = new Headers();
-      headers.set('Accept-Ranges', 'bytes');
-      headers.set('Access-Control-Allow-Origin', '*');
-      const cl = upstream.headers.get('content-length');
-      let ct = (upstream.headers.get('content-type') || '').toLowerCase();
-      if (!ct || ct.includes('octet-stream')) {
-        const lowerPath = parsed.pathname.toLowerCase();
-        if (lowerPath.endsWith('.webm')) ct = 'video/webm';
-        else if (lowerPath.endsWith('.mov')) ct = 'video/quicktime';
-        else if (lowerPath.endsWith('.mkv')) ct = 'video/x-matroska';
-        else if (lowerPath.endsWith('.m3u8')) ct = 'application/vnd.apple.mpegurl';
-        else if (/\.(m2?ts|mts)$/.test(lowerPath)) ct = 'video/mp2t';
-        else if (lowerPath.endsWith('.flv')) ct = 'video/x-flv';
-        else ct = 'video/mp4';
-      }
-      if (cl) headers.set('Content-Length', cl);
-      if (ct) headers.set('Content-Type', ct);
-      return new NextResponse(null, { status: upstream.ok ? 200 : upstream.status, headers });
-    } catch {
-      return new NextResponse(null, { status: 502 });
-    }
-  }
-
-  if (slug.length === 3 && slug[0] === 'videos' && slug[2] === 'raw') {
-    const video = globalVideos.get(slug[1]);
-    if (!video) {
-      return new NextResponse(null, { status: 404 });
-    }
-    const uploaded = uploadedBlobs.get(video.storageKey);
-    const diskData = uploaded?.buffer?.length ? null : readDiskMedia(video.storageKey);
-    const totalSize = uploaded?.buffer?.length || diskData?.size || video.size || 0;
-    return new NextResponse(null, {
-      status: 200,
-      headers: {
-        'Accept-Ranges': 'bytes',
-        'Content-Type': video.mimeType || 'video/mp4',
-        'Content-Length': totalSize.toString(),
-        'Access-Control-Allow-Origin': '*',
-      },
-    });
-  }
-
-  if (slug.length === 4 && slug[0] === 'drive' && slug[1] === 'videos' && (slug[3] === 'chunk-stream' || slug[3] === 'raw')) {
-    const driveId = slug[2];
-    const driveVideo =
-      globalDriveVideos.get(driveId) ||
-      Array.from(globalDriveVideos.values()).find((v) => v.driveFileId === driveId);
-    const headers: Record<string, string> = {
-      'Accept-Ranges': 'bytes',
-      'Content-Type': driveVideo?.mimeType || 'video/mp4',
-      'Access-Control-Allow-Origin': '*',
-    };
-    if (driveVideo?.size && driveVideo.size > 0 && driveVideo.size !== 1024 * 1024 * 50) {
-      headers['Content-Length'] = driveVideo.size.toString();
-    }
-    return new NextResponse(null, {
-      status: 200,
-      headers,
-    });
-  }
-
-  return new NextResponse(null, { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
-}
-
 export async function OPTIONS() {
   return new NextResponse(null, {
     status: 204,
     headers: {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS, PATCH',
+      'Access-Control-Allow-Methods': 'GET, HEAD, POST, DELETE, OPTIONS, PATCH',
       'Access-Control-Allow-Headers': '*',
     },
   });
 }
-
 

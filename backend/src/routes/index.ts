@@ -25,7 +25,7 @@ router.get('/videos/suggestion', optionalAuth, videoController.getSuggestions);
 // Direct Upload Routes
 router.post('/videos/upload/initiate', requireAuth, videoController.initiateUpload);
 router.post('/videos/upload/complete', requireAuth, videoController.completeUpload);
-router.put('/videos/upload/proxy', requireAuth, videoController.proxyUpload);
+
 
 // Single Video Operations
 router.get('/videos/:id', requireAuth, videoController.getVideoDetails);
@@ -61,7 +61,7 @@ router.patch('/drive/videos/:id', requireAuth, driveController.updateDriveVideoM
 router.post('/drive/thumbnails/upload/initiate', requireAuth, driveController.initiateDriveThumbnailUpload);
 router.post('/drive/videos/:id/thumbnail', requireAuth, driveController.attachDriveThumbnail);
 router.get('/drive/videos/:id/stream', requireAuth, driveController.getDriveStreamUrl);
-router.get('/drive/videos/:id/chunk-stream', driveController.streamDriveVideoChunk);
+
 
 // Embedded External Videos Routes (Separate Module)
 router.get('/embeds', requireAuth, embedController.listEmbeds);

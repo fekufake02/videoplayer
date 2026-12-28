@@ -1,184 +1,94 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { IVideo } from '../types';
-import { api } from '../lib/api';
-import { ThumbnailLoader } from './ThumbnailLoader';
-import { Play, Sparkles, Shuffle, Clock, RefreshCw } from 'lucide-react';
+import { Film, Play, Shuffle, ChevronDown, ChevronUp } from 'lucide-react';
+import { rankedSuggestions, type Filter, type Media, type Suggestion } from '../lib/suggestions';
+import styles from './Suggestions.module.css';
 
-interface VideoSuggestionsProps {
-  currentVideoId: string;
+const filters: Filter[] = ['Related', 'Unplayed', 'Under 10 min', 'Favorites'];
+const paths = { vault: '/watch/', drive: '/drive/watch/', embed: '/embeds/watch/' };
+const labels = { vault: 'Vault', drive: 'Drive', embed: 'Embed' };
+
+function durationLabel(seconds: number) {
+  const mins = Math.floor(seconds / 60);
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return (mins >= 60 ? Math.floor(mins / 60) + ':' + pad(mins % 60) : mins) + ':' + pad(Math.floor(seconds % 60));
 }
 
-export const VideoSuggestions: React.FC<VideoSuggestionsProps> = ({ currentVideoId }) => {
-  const [suggestions, setSuggestions] = useState<IVideo[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-
-  const fetchSuggestions = async (isManualShuffle = false) => {
-    if (isManualShuffle) {
-      setIsRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-
-    try {
-      const res = await api.getSuggestions(currentVideoId);
-      if (res && res.success && Array.isArray(res.videos)) {
-        setSuggestions(res.videos);
-      }
-    } catch (err) {
-      console.warn('Failed to load video suggestions:', err);
-    } finally {
-      setLoading(false);
-      setIsRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    if (currentVideoId) {
-      fetchSuggestions();
-    }
-  }, [currentVideoId]);
-
-  const formatDuration = (seconds?: number) => {
-    if (!seconds || seconds <= 0) return '00:00';
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    if (hrs > 0) {
-      return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-    }
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
+function Artwork({ video, remote }: { video: Media; remote: boolean }) {
+  const [broken, setBroken] = useState('');
+  const url = video.thumbnailUrl;
+  const local = url && (/^\/(?![\/\\])/.test(url) || /^(blob:|data:image\/)/.test(url));
   return (
-    <section className="mt-8 pt-6 border-t border-white/[0.08] w-full">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
-              Suggested Videos
-            </h3>
-            <p className="text-xs text-slate-400">
-              Discover other videos from your vault
-            </p>
-          </div>
-        </div>
+    <div className={styles.art}>
+      <Film aria-hidden size={24} />
+      {url && broken !== url && (local || (remote && /^https:\/\//i.test(url))) && (
+        <img src={url} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer" onError={() => setBroken(url)} />
+      )}
+      <span className={styles.play}><Play size={18} fill="currentColor" /></span>
+      {!!video.duration && video.duration > 0 && <time>{durationLabel(video.duration)}</time>}
+    </div>
+  );
+}
 
-        <button
-          type="button"
-          onClick={() => fetchSuggestions(true)}
-          disabled={isRefreshing || loading}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-indigo-300 bg-[#131620] hover:bg-[#191D29] border border-white/[0.08] hover:border-indigo-500/30 rounded-xl transition-all disabled:opacity-50 cursor-pointer"
-          title="Shuffle suggestions"
-        >
-          <Shuffle className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-indigo-400' : ''}`} />
-          <span>Shuffle</span>
-        </button>
-      </div>
+export function VideoSuggestions({ current, items }: { current: Media; items: Suggestion[] }) {
+  const [filter, setFilter] = useState<Filter>('Related');
+  const [order, setOrder] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(true);
+  const [remote, setRemote] = useState(false);
+  const [limit, setLimit] = useState(8);
+  const ranked = useMemo(() => rankedSuggestions(current, items, filter), [current, items, filter]);
+  const byKey = new Map(ranked.map(item => [item.key, item]));
+  const results = order.length ? order.flatMap(key => byKey.get(key) || []) : ranked;
 
-      {/* Grid of Suggestions */}
-      {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div
-              key={n}
-              className="bg-[#131620] border border-white/[0.07] rounded-2xl overflow-hidden animate-pulse flex flex-col"
-            >
-              <div className="aspect-video bg-white/[0.04] w-full" />
-              <div className="p-3.5 space-y-2 flex-1">
-                <div className="h-4 bg-white/[0.06] rounded w-3/4" />
-                <div className="h-3 bg-white/[0.04] rounded w-1/2" />
-              </div>
-            </div>
+  function shuffle() {
+    const keys = results.map(item => item.key);
+    for (let i = keys.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [keys[i], keys[j]] = [keys[j], keys[i]];
+    }
+    if (keys.length > 1 && keys[0] === results[0].key) keys.push(keys.shift()!);
+    setOrder(keys);
+    setLimit(8);
+  }
+
+  if (!items.length || (!ranked.length && filter === 'Related')) return null;
+  return (
+    <section className={styles.shelf} aria-label="Video suggestions">
+      <header>
+        <h2><button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          More to watch {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button></h2>
+        {expanded && <button type="button" aria-pressed={order.length > 0} disabled={results.length < 2} onClick={order.length ? () => setOrder([]) : shuffle}><Shuffle size={15} /> {order.length ? 'Restore order' : 'Shuffle'}</button>}
+      </header>
+      {expanded && <>
+        <div className={styles.filters}>
+          {filters.map(option => (
+            <button key={option} type="button" aria-pressed={filter === option}
+              onClick={() => { setFilter(option); setOrder([]); setLimit(8); }}>{option}</button>
           ))}
         </div>
-      ) : suggestions.length === 0 ? (
-        <div className="py-8 px-4 text-center bg-[#131620] border border-white/[0.07] rounded-2xl flex flex-col items-center justify-center gap-3">
-          <p className="text-xs text-slate-400">
-            Click shuffle to draw random video suggestions from your vault.
-          </p>
-          <button
-            type="button"
-            onClick={() => fetchSuggestions(true)}
-            className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-indigo-300 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 rounded-xl transition-all cursor-pointer"
-          >
-            <Shuffle className="w-3.5 h-3.5" />
-            <span>Shuffle Suggestions</span>
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {suggestions.map((item) => (
-            <Link
-              key={item._id}
-              href={`/watch/${item._id}`}
-              className="group bg-[#131620] hover:bg-[#191D29] border border-white/[0.08] hover:border-white/[0.16] rounded-2xl overflow-hidden transition-all duration-200 flex flex-col shadow-sm hover:shadow-xl hover:shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-            >
-              {/* Media Thumbnail Container */}
-              <div className="relative aspect-video bg-[#090A0F] overflow-hidden flex items-center justify-center">
-                <ThumbnailLoader
-                  videoId={item._id}
-                  src={item.thumbnailUrl}
-                  blurhash={item.blurhash}
-                  fallbackText={item.originalFilename}
-                  alt={item.title}
-                  className="group-hover:scale-105 transition-transform duration-500"
-                />
-
-                {/* Duration Badge */}
-                {item.duration > 0 && (
-                  <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/80 backdrop-blur-md text-[11px] font-mono font-medium text-slate-200 border border-white/10 flex items-center gap-1 z-10 tabular-nums">
-                    <Clock className="w-3 h-3 text-slate-400" />
-                    <span>{formatDuration(item.duration)}</span>
-                  </div>
-                )}
-
-                {/* Hover Play Button Overlay */}
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-10">
-                  <div className="w-10 h-10 rounded-full bg-indigo-500 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
-                    <Play className="w-4 h-4 fill-current translate-x-0.5" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Video Info */}
-              <div className="p-3.5 flex-1 flex flex-col justify-between">
-                <div>
-                  <h4 className="text-sm font-semibold text-slate-100 group-hover:text-indigo-300 transition-colors line-clamp-2 leading-snug">
-                    {item.title}
-                  </h4>
-
-                  {/* Clean Metadata without pills */}
-                  <div className="mt-1.5 flex items-center flex-wrap gap-1.5 text-xs text-slate-400">
-                    {item.playCount !== undefined && item.playCount > 0 ? (
-                      <>
-                        <span>{item.playCount} {item.playCount === 1 ? 'play' : 'plays'}</span>
-                        <span className="text-slate-600">·</span>
-                      </>
-                    ) : null}
-                    {item.tags && item.tags.length > 0 ? (
-                      <span className="text-slate-400 truncate max-w-[180px]">
-                        #{item.tags[0]}
-                      </span>
-                    ) : (
-                      <span className="text-slate-500 font-mono text-[11px] truncate max-w-[180px]">
-                        {item.originalFilename}
-                      </span>
-                    )}
-                  </div>
-                </div>
+        <div className={styles.grid}>
+          {results.slice(0, limit).map(({ video, source, reason, key }) => (
+            <Link key={key} prefetch={false} href={paths[source] + encodeURIComponent(video._id)}>
+              <Artwork video={video} remote={remote} />
+              <div className={styles.caption}>
+                <strong>{video.title || 'Untitled video'}</strong>
+                <small>{labels[source]}{reason && ' · ' + reason}</small>
               </div>
             </Link>
           ))}
         </div>
-      )}
+        <footer>
+          <span role="status">{results.length ? Math.min(limit, results.length) + ' of ' + results.length : 'No matches. Try another filter.'}</span>
+          {results.length > limit && <button type="button" onClick={() => setLimit(limit + 8)}>Show more</button>}
+          <label title="External image hosts can see your IP address">
+            <input type="checkbox" checked={remote} onChange={event => setRemote(event.target.checked)} />
+            Load external thumbnails
+          </label>
+        </footer>
+      </>}
     </section>
   );
-};
+}
