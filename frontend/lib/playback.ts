@@ -36,22 +36,31 @@ export function officialFrame(url: string): boolean {
 
 export function driveDownloadUrl(video: { driveFileId: string; driveStreamUrl?: string; driveViewUrl?: string }) {
   const direct = video.driveStreamUrl;
-  if (direct && /^https:\/\//i.test(direct)) {
-    try {
-      if (new URL(direct).hostname !== 'drive.google.com') return direct;
-    } catch { /* Use the stored file ID instead. */ }
-  }
   const url = new URL('https://drive.usercontent.google.com/download');
   url.searchParams.set('id', video.driveFileId);
   url.searchParams.set('export', 'download');
+  let supplied: URL | undefined;
+  try {
+    const link = new URL(direct || '');
+    if (link.protocol === 'https:' && !link.username && !link.password) {
+      if (!['drive.google.com', 'drive.usercontent.google.com'].includes(link.hostname)) return link.href;
+      if (link.searchParams.get('id') === video.driveFileId &&
+          (link.pathname === '/uc' || link.pathname === '/download') &&
+          link.searchParams.get('export') === 'download') supplied = link;
+    }
+  } catch { /* Fall back to the stored file ID. */ }
   for (const link of [direct, video.driveViewUrl]) {
     if (!link) continue;
     try {
       const key = new URL(link).searchParams.get('resourcekey');
-      if (key) url.searchParams.set('resourcekey', key);
+      if (key) {
+        if (supplied && !supplied.searchParams.has('resourcekey')) supplied.searchParams.set('resourcekey', key);
+        url.searchParams.set('resourcekey', key);
+        break;
+      }
     } catch { /* Ignore malformed legacy metadata. */ }
   }
-  return url.href;
+  return supplied?.href || url.href;
 }
 
 export function drivePreviewUrl(video: Parameters<typeof driveDownloadUrl>[0]) {
@@ -59,4 +68,40 @@ export function drivePreviewUrl(video: Parameters<typeof driveDownloadUrl>[0]) {
   const key = new URL(driveDownloadUrl(video)).searchParams.get('resourcekey');
   if (key) url.searchParams.set('resourcekey', key);
   return url.href;
+}
+
+export function driveSources(video: Parameters<typeof driveDownloadUrl>[0]): string[] {
+  const primary = new URL(driveDownloadUrl(video));
+  if (!['drive.google.com', 'drive.usercontent.google.com'].includes(primary.hostname)) {
+    return [primary.href];
+  }
+  const alternate = new URL(primary.hostname === 'drive.google.com'
+    ? 'https://drive.usercontent.google.com/download'
+    : 'https://drive.google.com/uc');
+  alternate.searchParams.set('id', video.driveFileId);
+  alternate.searchParams.set('export', 'download');
+  const key = primary.searchParams.get('resourcekey');
+  if (key) alternate.searchParams.set('resourcekey', key);
+  return [primary.href, alternate.href];
+}
+
+export function previewSources(item: { directMediaUrl?: string; sourceUrl?: string; embedUrl?: string } | null): string[] {
+  if (!item) return [];
+  for (const raw of [item.directMediaUrl, item.sourceUrl, item.embedUrl]) {
+    if (!raw) continue;
+    try {
+      const url = new URL(raw);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
+      if (['drive.google.com', 'drive.usercontent.google.com'].includes(url.hostname)) {
+        const id = url.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([\w-]+)/)?.[1] || url.searchParams.get('id');
+        if (id && /^[\w-]+$/.test(id)) {
+          return driveSources({ driveFileId: id, driveStreamUrl: raw, driveViewUrl: raw === item.sourceUrl ? item.embedUrl : item.sourceUrl });
+        }
+        continue;
+      }
+      if (/\.(mp4|m4v|webm|mov|m3u8|m2?ts|mts|flv|ogv|mkv)$/i.test(url.pathname)
+        || (raw === item.directMediaUrl && !officialFrame(raw))) return [url.href];
+    } catch { /* Try a file URL from older metadata. */ }
+  }
+  return [];
 }

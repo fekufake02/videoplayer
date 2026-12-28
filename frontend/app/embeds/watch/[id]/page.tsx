@@ -1,7 +1,7 @@
 'use client';
 
 import styles from '@/components/Playback.module.css';
-import { recoveryBudget, seekTarget, officialFrame } from '@/lib/playback';
+import { recoveryBudget, seekTarget, previewSources, officialFrame } from '@/lib/playback';
 
 import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -95,7 +95,17 @@ export default function EmbedWatchPage() {
   const [error, setError] = useState('');
 
   // Player modes
-  const [activeMode, setActiveMode] = useState<'preview' | 'embed'>('preview');
+  const [selectedMode, setActiveMode] = useState<'preview' | 'embed'>();
+  const [attempt, setAttempt] = useState(0);
+  const [sourceIndex, setSourceIndex] = useState(0);
+  const sources = previewSources(embed);
+  const effectiveDirectStream = sources[sourceIndex] || sources[0] || '';
+  const hasSeparateEmbedUrl = Boolean(embed?.embedUrl && !isSamePageUrl(embed?.embedUrl, embed?.sourceUrl));
+  // Keep inferred provider streams behind the user's Direct Preview choice.
+  const preferFrame = hasSeparateEmbedUrl || (!embed?.directMediaUrl && officialFrame(embed?.sourceUrl || ''));
+  const defaultMode = preferFrame && embed?.playbackType !== 'direct' ? 'embed' : 'preview';
+  const activeMode = effectiveDirectStream ? selectedMode || defaultMode : 'embed';
+  const previewReady = !loading && !isLoading && isAuthenticated && !error && activeMode === 'preview';
 
   const [embedLoaded, setEmbedLoaded] = useState(false);
   const [embedKey, setEmbedKey] = useState(0);
@@ -107,7 +117,7 @@ export default function EmbedWatchPage() {
 
   const hlsRef = useRef<Hls | null>(null);
   const thumbnailFileInputRef = useRef<HTMLInputElement | null>(null);
-  const viewing = useViewing(videoRef, 'embed', embed?._id || '', !loading && !isLoading && isAuthenticated && activeMode === 'preview');
+  const viewing = useViewing(videoRef, 'embed', embed?._id || '', previewReady, 0, attempt);
   const [allowedFrame, setAllowedFrame] = useState('');
   const downloadAbortRef = useRef<AbortController | null>(null);
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -179,21 +189,7 @@ export default function EmbedWatchPage() {
       setEmbed(found);
       updateSingleEmbedInCache(found);
 
-      setPreviewError('');
-
       setDownloadCorsFallbackUrl(null);
-
-      const foundHasDirect = Boolean(found.directMediaUrl);
-      const foundHasEmbed = Boolean(found.embedUrl && !isSamePageUrl(found.embedUrl, found.sourceUrl));
-      if (foundHasDirect && (!foundHasEmbed || found.playbackType === 'direct')) {
-        setActiveMode('preview');
-      } else if (foundHasEmbed) {
-        setActiveMode('embed');
-      } else if (foundHasDirect) {
-        setActiveMode('preview');
-      } else {
-        setActiveMode('embed');
-      }
 
       if (listRes?.embeds) {
         const others = listRes.embeds.filter((v) => v._id !== found._id);
@@ -213,8 +209,6 @@ export default function EmbedWatchPage() {
     }
   }, [isAuthenticated, loadEmbed]);
 
-  const effectiveDirectStream = embed?.directMediaUrl || '';
-  const hasSeparateEmbedUrl = Boolean(embed?.embedUrl && !isSamePageUrl(embed?.embedUrl, embed?.sourceUrl));
   const embedTargetUrl = embed?.embedUrl && (hasSeparateEmbedUrl || officialFrame(embed.embedUrl))
     ? embed.embedUrl : embed?.sourceUrl || '';
 
@@ -225,12 +219,31 @@ export default function EmbedWatchPage() {
     catch { return 'the external provider'; }
   })();
 
+  const retryPreview = () => {
+    setPreviewError('');
+    setSourceIndex(0);
+    setAttempt(n => n + 1);
+  };
+
   const showDirectError = useCallback(() => {
+    setIsPlaying(false);
     setIsBuffering(false);
     setPreviewError('This browser cannot play the direct stream. Refresh the link or try the provider player.');
   }, []);
 
   useEffect(() => { setEmbedLoaded(false); }, [embedTargetUrl, activeMode]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!previewReady || !el || !isBuffering || previewError) return;
+    const timer = window.setTimeout(() => {
+      if (el === videoRef.current && el.readyState === 0 && el.networkState === el.NETWORK_LOADING) {
+        setIsBuffering(false);
+        setPreviewError('The stream is taking too long to respond. Retry or refresh the link.');
+      }
+    }, 20000);
+    return () => window.clearTimeout(timer);
+  }, [previewReady, effectiveDirectStream, attempt, isBuffering, previewError]);
 
   // Wire direct preview <video> / HLS engine
   useEffect(() => {
@@ -240,9 +253,12 @@ export default function EmbedWatchPage() {
       hlsRef.current = null;
     }
     const videoEl = videoRef.current;
-    if (!videoEl || activeMode !== 'preview' || !effectiveDirectStream) return;
+    if (!videoEl || !previewReady || !effectiveDirectStream) return;
 
     const targetSrc = effectiveDirectStream;
+    setIsPlaying(false);
+    setDuration(0);
+    setCurrentTime(0);
     let transport: { destroy: () => void } | undefined;
     setPreviewError('');
     setIsBuffering(true);
@@ -332,7 +348,8 @@ export default function EmbedWatchPage() {
       }
     };
   }, [
-    activeMode,
+    previewReady,
+    attempt,
     effectiveDirectStream,
     showDirectError,
   ]);
@@ -644,7 +661,7 @@ export default function EmbedWatchPage() {
         setEmbed(res.embed);
         updateSingleEmbedInCache(res.embed);
 
-        setPreviewError('');
+        retryPreview();
         showToast('Metadata and stream links refreshed');
       }
     } catch (err: any) {
@@ -695,7 +712,7 @@ export default function EmbedWatchPage() {
         setEmbed(res.embed);
         updateSingleEmbedInCache(res.embed);
 
-        setPreviewError('');
+        if (previewError) retryPreview();
         setShowEditModal(false);
         showToast('Embed details saved');
       }
@@ -869,7 +886,7 @@ export default function EmbedWatchPage() {
                   type="button"
                   onClick={() => {
 
-                    setPreviewError('');
+                    if (previewError) retryPreview();
                     setActiveMode('preview');
                   }}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -1022,6 +1039,8 @@ export default function EmbedWatchPage() {
             } ${!showControls && isPlaying ? 'cursor-none' : ''}`}
           >
             <video
+              key={attempt}
+              muted={isMuted}
               ref={videoRef}
               poster={embed.thumbnailUrl?.startsWith('/') ? embed.thumbnailUrl : undefined}
               playsInline
@@ -1029,6 +1048,10 @@ export default function EmbedWatchPage() {
               onClick={e => viewing.click(e, togglePlay, skipSeconds, 10, toggleFullscreen)}
               onLoadedMetadata={() => {
                 if (videoRef.current) {
+                  videoRef.current.muted = isMuted;
+                  videoRef.current.volume = volume;
+                  videoRef.current.playbackRate = playbackSpeed;
+                  setPreviewError('');
                   setDuration(videoRef.current.duration || 0);
                   setIsBuffering(false);
                 }
@@ -1062,7 +1085,13 @@ export default function EmbedWatchPage() {
               }}
               onWaiting={() => setIsBuffering(true)}
               onCanPlay={() => setIsBuffering(false)}
-              onError={() => {
+              onError={event => {
+                if (event.currentTarget !== videoRef.current || event.currentTarget.error?.code === 1) return;
+                if (sources[sourceIndex + 1]) {
+                  setSourceIndex(sourceIndex + 1);
+                  setAttempt(n => n + 1);
+                  return;
+                }
                 showDirectError();
               }}
               className="absolute inset-0 w-full h-full object-contain object-center cursor-pointer block"
@@ -1111,6 +1140,13 @@ export default function EmbedWatchPage() {
                       className="px-4 py-2 bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold rounded-lg cursor-pointer"
                     >
                       Switch to Embed Mode
+                    </button>
+                    <button
+                      type="button"
+                      onClick={retryPreview}
+                      className="px-4 py-2 bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold rounded-lg"
+                    >
+                      Retry Preview
                     </button>
                     <button
                       type="button"
