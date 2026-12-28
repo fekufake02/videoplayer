@@ -45,6 +45,7 @@ import {
   Settings as SettingsIcon,
   Upload,
   RefreshCw,
+  Monitor,
 } from 'lucide-react';
 import { useBufferedSegments } from '../../../../hooks/useBufferedSegments';
 import { BufferingIndicator } from '../../../../components/BufferingIndicator';
@@ -75,14 +76,17 @@ export default function DriveWatchPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Intelligent Player Selection State
+  // Intelligent Player Selection State (Google Drive Preview is default due to Google CORS/interstitial policies)
   const [playbackPreference, setPlaybackPreference] = useState<DrivePlaybackPreference>(() => {
     if (typeof window !== 'undefined') {
-      return (localStorage.getItem('vault_drive_player_pref') as DrivePlaybackPreference) || 'auto';
+      const saved = localStorage.getItem('vault_drive_player_pref_v2') as DrivePlaybackPreference | null;
+      if (saved === 'auto' || saved === 'native' || saved === 'embed') return saved;
     }
-    return 'auto';
+    return 'embed';
   });
-  const [activePlayer, setActivePlayer] = useState<'native' | 'embed'>(playbackPreference === 'embed' ? 'embed' : 'native');
+  const [activePlayer, setActivePlayer] = useState<'native' | 'embed'>(() =>
+    playbackPreference === 'native' || playbackPreference === 'auto' ? 'native' : 'embed'
+  );
   const [switchToast, setSwitchToast] = useState<string>('');
   const [showSourceMenu, setShowSourceMenu] = useState(false);
 
@@ -101,8 +105,8 @@ export default function DriveWatchPage() {
   const [nativeError, setNativeError] = useState<string>('');
   const [engineMode, setEngineMode] = useState<'native' | 'hls' | 'mpegts'>('native');
   const [streamNonce, setStreamNonce] = useState<number>(0);
-  const [allowedPreview, setAllowedPreview] = useState('');
   const [embedLoaded, setEmbedLoaded] = useState<boolean>(false);
+  const [embedTimedOut, setEmbedTimedOut] = useState<boolean>(false);
   const [embedKey, setEmbedKey] = useState<number>(0);
 
   const mpegtsPlayerRef = useRef<any>(null);
@@ -126,11 +130,13 @@ export default function DriveWatchPage() {
 
   // Thumbnail Sync State
   const [thumbnailTimestamp, setThumbnailTimestamp] = useState<number>(15);
+  const [thumbnailTimestampInput, setThumbnailTimestampInput] = useState<string>('0:15');
   const [isSnapping, setIsSnapping] = useState(false);
   const [snapSuccess, setSnapSuccess] = useState('');
   const [snapError, setSnapError] = useState('');
   const [isDownloading, setIsDownloading] = useState(false);
   const thumbnailFileInputRef = useRef<HTMLInputElement | null>(null);
+  const driveIframeWrapRef = useRef<HTMLDivElement | null>(null);
 
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const { bufferedRanges, percentBuffered } = useBufferedSegments(videoRef as any);
@@ -203,6 +209,7 @@ export default function DriveWatchPage() {
     setIsBuffering(false);
     setNativeError('');
     setEmbedLoaded(false);
+    setEmbedTimedOut(false);
     setEmbedKey(0);
     setStreamNonce(0);
     setSourceIndex(0);
@@ -240,6 +247,32 @@ export default function DriveWatchPage() {
       }
     }
   }, [isPrivacyActive, isLocked]);
+
+  // Dismiss stuck Google Drive preview spinner after 8s so recovery actions stay visible
+  useEffect(() => {
+    if (activePlayer !== 'embed' || isPrivacyActive || isLocked || embedLoaded) return;
+    const timer = window.setTimeout(() => {
+      setEmbedTimedOut(true);
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [activePlayer, isPrivacyActive, isLocked, embedLoaded, embedKey, id]);
+
+  // Auto-recover when the browser regains network connectivity
+  useEffect(() => {
+    const onOnline = () => {
+      if (activePlayer === 'embed' && embedTimedOut) {
+        setEmbedLoaded(false);
+        setEmbedTimedOut(false);
+        setEmbedKey((k) => k + 1);
+      } else if (activePlayer === 'native' && nativeError) {
+        setNativeError('');
+        setSourceIndex(0);
+        setStreamNonce((n) => n + 1);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [activePlayer, embedTimedOut, nativeError]);
 
   // Attach mpegts.js or hls.js for dynamic/alternate-encoded Drive streams when activePlayer === 'native'
   useEffect(() => {
@@ -563,7 +596,7 @@ export default function DriveWatchPage() {
   const handlePreferenceChange = (pref: DrivePlaybackPreference) => {
     setPlaybackPreference(pref);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('vault_drive_player_pref', pref);
+      localStorage.setItem('vault_drive_player_pref_v2', pref);
     }
     setShowSourceMenu(false);
     retryCountRef.current = 0;
@@ -988,7 +1021,141 @@ export default function DriveWatchPage() {
     });
   };
 
-  // Frame Capture / Thumbnail Sync (works in both native and embed modes)
+  const parseTimestampInput = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const secs = Number(trimmed);
+      return Number.isFinite(secs) && secs >= 0 ? secs : null;
+    }
+    const parts = trimmed.split(':').map((p) => p.trim());
+    if ((parts.length === 2 || parts.length === 3) && parts.every((p) => /^\d+(?:\.\d+)?$/.test(p))) {
+      const nums = parts.map(Number);
+      const total = nums.reduce((acc, n) => acc * 60 + n, 0);
+      return Number.isFinite(total) && total >= 0 ? total : null;
+    }
+    return null;
+  };
+
+  const uploadDriveThumbnailBlob = async (blob: Blob, successLabel: string) => {
+    if (!video) return;
+    const initRes = await api.initiateDriveThumbnailUpload({
+      driveFileId: video.driveFileId,
+      filename: `${video.originalFilename.replace(/\.[^/.]+$/, '')}_thumb.webp`,
+      mimeType: blob.type || 'image/webp',
+    });
+
+    if (!initRes?.success || !initRes.uploadUrl || !initRes.storageKey) {
+      throw new Error('Failed to initiate thumbnail upload.');
+    }
+
+    const upRes = await fetch(initRes.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': blob.type || 'image/webp' },
+      body: blob,
+    });
+
+    if (!upRes.ok) {
+      throw new Error('Direct upload to storage failed.');
+    }
+
+    const completeRes = await api.completeDriveThumbnailUpload({
+      id: video._id,
+      driveFileId: video.driveFileId,
+      storageKey: initRes.storageKey,
+      storageAccount: initRes.storageAccount,
+    });
+
+    if (completeRes?.success && completeRes.thumbnailUrl) {
+      const updated = { ...video, thumbnailUrl: completeRes.thumbnailUrl };
+      setVideo(updated);
+      updateSingleDriveVideoInCache(updated);
+      setSnapSuccess(successLabel);
+      setTimeout(() => setSnapSuccess(''), 4500);
+    }
+  };
+
+  // Helper: capture an arbitrary timestamp frame from a direct CORS-enabled URL
+  const captureFromOffscreenCandidate = async (candidateUrl: string, targetSec: number): Promise<Blob> => {
+    const offscreen = document.createElement('video');
+    offscreen.crossOrigin = 'anonymous';
+    offscreen.muted = true;
+    offscreen.playsInline = true;
+    offscreen.preload = 'metadata';
+
+    try {
+      const loadOk = await new Promise<boolean>((resolve) => {
+        const timeout = setTimeout(() => resolve(false), 7000);
+        offscreen.onloadedmetadata = () => {
+          clearTimeout(timeout);
+          resolve(true);
+        };
+        offscreen.onerror = () => {
+          clearTimeout(timeout);
+          resolve(false);
+        };
+        offscreen.src = candidateUrl;
+      });
+
+      if (!loadOk) {
+        throw new Error('Google Drive blocked direct video access (CORS or sharing policy).');
+      }
+
+      const maxDur = Number.isFinite(offscreen.duration) && offscreen.duration > 0 ? offscreen.duration : 0;
+      const seekSec = maxDur > 0 ? Math.min(Math.max(0, targetSec), Math.max(0, maxDur - 0.1)) : Math.max(0, targetSec);
+
+      await new Promise<boolean>((resolve) => {
+        const timeout = setTimeout(() => resolve(offscreen.readyState >= 2), 4500);
+        offscreen.onseeked = () => {
+          clearTimeout(timeout);
+          resolve(true);
+        };
+        offscreen.onerror = () => {
+          clearTimeout(timeout);
+          resolve(false);
+        };
+        try {
+          offscreen.currentTime = seekSec;
+        } catch {
+          clearTimeout(timeout);
+          resolve(false);
+        }
+      });
+
+      if (offscreen.readyState < 2 || offscreen.videoWidth === 0 || offscreen.videoHeight === 0) {
+        throw new Error('Could not decode frame from Google Drive stream.');
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 270;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Could not create canvas context.');
+      ctx.drawImage(offscreen, 0, 0, 480, 270);
+
+      return await new Promise<Blob>((resolve, reject) => {
+        try {
+          canvas.toBlob(
+            (b) => {
+              if (b) resolve(b);
+              else reject(new Error('Canvas export blocked by Google Drive CORS policy.'));
+            },
+            'image/webp',
+            0.82
+          );
+        } catch {
+          reject(new Error('Canvas export blocked by Google Drive CORS policy.'));
+        }
+      });
+    } finally {
+      offscreen.pause();
+      offscreen.removeAttribute('src');
+      offscreen.load();
+      offscreen.remove();
+    }
+  };
+
+  // Frame Capture / Thumbnail Sync (supports explicit MM:SS/seconds timestamp in both Drive Preview and Native modes)
   const handleCaptureThumbnail = async (targetTimestamp?: number) => {
     if (!video || isSnapping) return;
 
@@ -996,123 +1163,168 @@ export default function DriveWatchPage() {
     setSnapSuccess('');
     setSnapError('');
 
-    let offscreenVideo: HTMLVideoElement | null = null;
     try {
-      let vidEl = videoRef.current;
+      const vidEl = videoRef.current;
+      const parsedInput = parseTimestampInput(thumbnailTimestampInput);
       const effectiveTime =
         typeof targetTimestamp === 'number'
           ? targetTimestamp
-          : vidEl && !isNaN(vidEl.currentTime) && vidEl.currentTime > 0
+          : activePlayer === 'native' && vidEl && !isNaN(vidEl.currentTime) && vidEl.currentTime > 0
           ? vidEl.currentTime
-          : thumbnailTimestamp || currentTime || 5;
+          : parsedInput !== null
+          ? parsedInput
+          : thumbnailTimestamp || currentTime || 15;
 
-      // In Google Drive preview/embed mode or when native video element is not ready,
-      // instantiate an offscreen video element using the direct URL to seek and snap
-      if (!vidEl || activePlayer === 'embed') {
-        offscreenVideo = document.createElement('video');
-        offscreenVideo.crossOrigin = 'anonymous';
-        offscreenVideo.muted = true;
-        offscreenVideo.preload = 'auto';
-        offscreenVideo.src = driveDownloadUrl(video);
+      setThumbnailTimestamp(effectiveTime);
 
-        await new Promise<void>((resolve) => {
-          const timeout = setTimeout(resolve, 8000);
-          offscreenVideo!.onloadedmetadata = () => {
-            clearTimeout(timeout);
-            resolve();
-          };
-          offscreenVideo!.onerror = () => {
-            clearTimeout(timeout);
-            resolve();
-          };
+      let blob: Blob;
+      if (activePlayer === 'native' && vidEl && vidEl.readyState >= 2 && vidEl.videoWidth > 0) {
+        if (typeof targetTimestamp === 'number' && !isNaN(targetTimestamp) && targetTimestamp >= 0) {
+          vidEl.currentTime = targetTimestamp;
+          await new Promise<void>((resolve) => {
+            const onSeeked = () => {
+              vidEl.removeEventListener('seeked', onSeeked);
+              resolve();
+            };
+            vidEl.addEventListener('seeked', onSeeked);
+            setTimeout(resolve, 2000);
+          });
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = 480;
+        canvas.height = 270;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Could not create canvas context.');
+        ctx.drawImage(vidEl, 0, 0, 480, 270);
+        blob = await new Promise<Blob>((resolve, reject) => {
+          try {
+            canvas.toBlob(
+              (b) => (b ? resolve(b) : reject(new Error('Canvas conversion failed.'))),
+              'image/webp',
+              0.82
+            );
+          } catch {
+            reject(new Error('Canvas export blocked by Google Drive CORS policy.'));
+          }
         });
-
-        offscreenVideo.currentTime = effectiveTime;
-        await new Promise<void>((resolve) => {
-          const seekTimeout = setTimeout(resolve, 3500);
-          offscreenVideo!.onseeked = () => {
-            clearTimeout(seekTimeout);
-            resolve();
-          };
-        });
-
-        vidEl = offscreenVideo;
-      } else if (vidEl && typeof targetTimestamp === 'number' && !isNaN(targetTimestamp) && targetTimestamp >= 0) {
-        const seekEl = vidEl;
-        seekEl.currentTime = targetTimestamp;
-        await new Promise<void>((resolve) => {
-          const onSeeked = () => {
-            seekEl.removeEventListener('seeked', onSeeked);
-            resolve();
-          };
-          seekEl.addEventListener('seeked', onSeeked);
-          setTimeout(resolve, 1500);
-        });
+      } else {
+        const candidates = driveSources(video);
+        let captured: Blob | null = null;
+        let lastErr: Error | null = null;
+        for (const candidateUrl of candidates) {
+          try {
+            captured = await captureFromOffscreenCandidate(candidateUrl, effectiveTime);
+            break;
+          } catch (err: any) {
+            lastErr = err instanceof Error ? err : new Error(String(err));
+          }
+        }
+        if (!captured) {
+          throw lastErr || new Error('Google Drive blocked direct frame extraction.');
+        }
+        blob = captured;
       }
 
+      await uploadDriveThumbnailBlob(blob, `Thumbnail captured at ${formatTime(effectiveTime)}!`);
+    } catch (err: any) {
+      console.error('Frame capture error:', err);
+      setSnapError(
+        err?.name === 'SecurityError' || /cors|blocked/i.test(err?.message || '')
+          ? 'Google blocks direct frame capture from its player. Use Grab Tab to capture the paused Drive frame, or Upload Thumb.'
+          : err?.message || 'Error capturing frame. Use Grab Tab or Upload Thumb.'
+      );
+      setTimeout(() => setSnapError(''), 7000);
+    } finally {
+      setIsSnapping(false);
+    }
+  };
+
+  // Capture the visible frame directly from the Google Drive Preview iframe via browser screen/tab capture
+  const handleCaptureTabFrame = async () => {
+    if (!video || isSnapping) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      setSnapError('Tab frame capture is not supported in this browser. Try Upload Thumb.');
+      setTimeout(() => setSnapError(''), 6000);
+      return;
+    }
+
+    setIsSnapping(true);
+    setSnapSuccess('');
+    setSnapError('');
+    let stream: MediaStream | null = null;
+    const captureVideo = document.createElement('video');
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'browser' } as MediaTrackConstraints,
+        audio: false,
+        preferCurrentTab: true,
+      } as DisplayMediaStreamOptions);
+      captureVideo.srcObject = stream;
+      captureVideo.muted = true;
+      await new Promise<void>((resolve) => {
+        if (captureVideo.readyState >= 1) return resolve();
+        const done = () => resolve();
+        const timer = setTimeout(done, 1500);
+        captureVideo.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      await captureVideo.play();
+      await new Promise((r) => setTimeout(r, 120));
+
+      const vw = captureVideo.videoWidth;
+      const vh = captureVideo.videoHeight;
+      if (!vw || !vh) throw new Error('No video frame received from tab capture.');
+
+      // Crop to the Drive preview player bounds when capturing the current tab
+      const rect = driveIframeWrapRef.current?.getBoundingClientRect();
       const canvas = document.createElement('canvas');
       canvas.width = 480;
       canvas.height = 270;
       const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Could not create canvas context');
-      if (!vidEl) throw new Error('Video element not ready for frame capture');
+      if (!ctx) throw new Error('Could not create canvas context.');
 
-      ctx.drawImage(vidEl, 0, 0, 480, 270);
+      if (rect && rect.width > 50 && rect.height > 50 && window.innerWidth > 0 && window.innerHeight > 0) {
+        const scaleX = vw / window.innerWidth;
+        const scaleY = vh / window.innerHeight;
+        const sx = Math.max(0, rect.left * scaleX);
+        const sy = Math.max(0, rect.top * scaleY);
+        const sw = Math.min(vw - sx, rect.width * scaleX);
+        const sh = Math.min(vh - sy, rect.height * scaleY);
+        if (sw > 40 && sh > 40) {
+          ctx.drawImage(captureVideo, sx, sy, sw, sh, 0, 0, 480, 270);
+        } else {
+          ctx.drawImage(captureVideo, 0, 0, 480, 270);
+        }
+      } else {
+        ctx.drawImage(captureVideo, 0, 0, 480, 270);
+      }
 
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob(
-          (b) => {
-            if (b) resolve(b);
-            else reject(new Error('Canvas conversion failed'));
-          },
+          (b) => (b ? resolve(b) : reject(new Error('Could not encode captured frame.'))),
           'image/webp',
-          0.82
+          0.84
         );
       });
 
-      const initRes = await api.initiateDriveThumbnailUpload({
-        driveFileId: video.driveFileId,
-        filename: `${video.originalFilename.replace(/\.[^/.]+$/, '')}_thumb.webp`,
-        mimeType: 'image/webp',
-      });
-
-      if (!initRes?.success || !initRes.uploadUrl || !initRes.storageKey) {
-        throw new Error('Failed to initiate thumbnail upload.');
-      }
-
-      const upRes = await fetch(initRes.uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'image/webp' },
-        body: blob,
-      });
-
-      if (!upRes.ok) {
-        throw new Error('Direct upload to storage failed.');
-      }
-
-      const completeRes = await api.completeDriveThumbnailUpload({
-        id: video._id,
-        driveFileId: video.driveFileId,
-        storageKey: initRes.storageKey,
-        storageAccount: initRes.storageAccount,
-      });
-
-      if (completeRes?.success && completeRes.thumbnailUrl) {
-        const updated = { ...video, thumbnailUrl: completeRes.thumbnailUrl };
-        setVideo(updated);
-        updateSingleDriveVideoInCache(updated);
-        setSnapSuccess(`Thumbnail captured at ${formatTime(effectiveTime)}!`);
-        setTimeout(() => setSnapSuccess(''), 4500);
-      }
+      const parsed = parseTimestampInput(thumbnailTimestampInput);
+      await uploadDriveThumbnailBlob(
+        blob,
+        parsed !== null ? `Frame grabbed from Drive player (${formatTime(parsed)})!` : 'Frame grabbed from Drive player!'
+      );
     } catch (err: any) {
-      console.error('Frame capture error:', err);
-      setSnapError(err.message || 'Error capturing frame. Try custom upload below.');
-      setTimeout(() => setSnapError(''), 5000);
-    } finally {
-      if (offscreenVideo) {
-        offscreenVideo.src = '';
-        offscreenVideo.remove();
+      if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
+        setSnapError(err?.message || 'Could not capture frame from tab.');
+        setTimeout(() => setSnapError(''), 6000);
       }
+    } finally {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      captureVideo.srcObject = null;
+      captureVideo.remove();
       setIsSnapping(false);
     }
   };
@@ -1318,55 +1530,83 @@ export default function DriveWatchPage() {
         {/* Video Player Container */}
         {activePlayer === 'embed' ? (
           /* Google Drive Embedded Preview Player */
-          <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.07] shadow-2xl group">
-            {allowedPreview !== embedSrc ? (
-              <div className={styles.gate}>
-                <p>Google can see your IP address when you load this player.</p>
-                <button type="button" onClick={() => setAllowedPreview(embedSrc)}>Load Google Drive preview</button>
-              </div>
-            ) : <>
-            {!embedLoaded && (
-              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#090A0F]/90 gap-3 pointer-events-none">
-                <div className="w-10 h-10 border-2 border-white/20 border-t-indigo-400 rounded-full animate-spin" />
-                <span className="text-xs font-medium text-slate-400">
-                  Loading Google Drive Preview...
-                </span>
-              </div>
-            )}
-            <iframe
-              key={`${video.driveFileId}-${embedKey}`}
-              src={embedSrc}
-              referrerPolicy="no-referrer"
-              onLoad={() => setEmbedLoaded(true)}
-              className="w-full h-full border-0"
-              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-              allowFullScreen
-              title={video.title}
-            />
-            </>}
-            {/* Compact quick-switch & reload bar */}
-            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-              <button
-                type="button"
-                onClick={() => {
-                  setEmbedLoaded(false);
-                  setEmbedKey((k) => k + 1);
+          <div className="w-full bg-black rounded-xl overflow-hidden border border-white/[0.07] shadow-2xl flex flex-col">
+            <div
+              ref={driveIframeWrapRef}
+              className="relative w-full aspect-video bg-black overflow-hidden"
+            >
+              {isPrivacyActive || isLocked ? (
+                <div className={styles.gate}>
+                  <p>Playback paused while privacy mode or app lock is active.</p>
+                </div>
+              ) : <>
+              {!embedLoaded && !embedTimedOut && (
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#090A0F]/90 gap-3 pointer-events-none">
+                  <div className="w-10 h-10 border-2 border-white/20 border-t-indigo-400 rounded-full animate-spin" />
+                  <span className="text-xs font-medium text-slate-400">
+                    Loading Google Drive Preview...
+                  </span>
+                </div>
+              )}
+              {!embedLoaded && embedTimedOut && (
+                <div className="absolute top-3 inset-x-3 z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#131620]/95 border border-amber-500/35 text-[11px] text-amber-200 backdrop-blur-md">
+                  <span>
+                    Google Drive is taking longer than usual. Newly uploaded videos may still be processing, or sharing permissions may need sign-in.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEmbedTimedOut(false)}
+                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-[10px] font-medium cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              <iframe
+                key={`${video.driveFileId}-${embedKey}`}
+                src={embedSrc}
+                referrerPolicy="no-referrer"
+                onLoad={() => {
+                  setEmbedLoaded(true);
+                  setEmbedTimedOut(false);
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/80 hover:bg-black text-slate-200 hover:text-white border border-white/10 text-[11px] font-medium backdrop-blur-md transition-colors cursor-pointer"
-                title="Reload Google Drive Preview"
-              >
-                <RefreshCw className="w-3 h-3 text-indigo-400" />
-                <span>Reload Preview</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchPlayer('native', 'Switched to Native Drive Player')}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/80 hover:bg-black text-slate-200 hover:text-white border border-white/10 text-[11px] font-medium backdrop-blur-md transition-colors cursor-pointer"
-                title="Switch back to Native Player"
-              >
-                <Cloud className="w-3 h-3 text-indigo-400" />
-                <span>Native Player</span>
-              </button>
+                className="w-full h-full border-0 block"
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allowFullScreen
+                title={video.title}
+              />
+              </>}
+            </div>
+
+            {/* Integrated Drive Preview Control Bar */}
+            <div className="bg-[#0C0E15] border-t border-white/[0.08] px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmbedLoaded(false);
+                    setEmbedTimedOut(false);
+                    setEmbedKey((k) => k + 1);
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#131620] hover:bg-[#191D29] text-slate-200 border border-white/[0.08] text-[11px] font-medium cursor-pointer"
+                  title="Reload Google Drive Preview"
+                >
+                  <RefreshCw className="w-3 h-3 text-indigo-400" />
+                  <span>Reload Preview</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchPlayer('native', 'Switched to Native Drive Player')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#131620] hover:bg-[#191D29] text-slate-200 border border-white/[0.08] text-[11px] font-medium cursor-pointer"
+                  title="Try direct Native HTML5 Player"
+                >
+                  <Cloud className="w-3 h-3 text-indigo-400" />
+                  <span>Try Native Player</span>
+                </button>
+              </div>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">
+                Pause at any moment &amp; click <strong className="text-slate-200 font-medium">Grab Tab</strong> to save that exact frame
+              </span>
             </div>
           </div>
         ) : (
@@ -1675,17 +1915,47 @@ export default function DriveWatchPage() {
                 </div>
               )}
 
-              {/* Snap Frame Thumbnail Sync (Available in both Native and Embed modes) */}
-              <button
-                type="button"
-                disabled={isSnapping}
-                onClick={() => handleCaptureThumbnail()}
-                className="flex items-center gap-1.5 px-3 py-2 bg-[#191D29] hover:bg-white/[0.08] border border-white/[0.07] text-slate-200 text-xs font-medium rounded-lg transition-colors cursor-pointer"
-                title="Snap frame as thumbnail (works with both Native and Drive Preview)"
-              >
-                <Camera className={`w-3.5 h-3.5 text-indigo-400 ${isSnapping ? 'animate-pulse' : ''}`} />
-                <span>{isSnapping ? 'Capturing...' : 'Snap Frame'}</span>
-              </button>
+              {/* Timestamp Input + Snap Frame Thumbnail Sync */}
+              <div className="flex items-center bg-[#191D29] border border-white/[0.07] rounded-lg overflow-hidden">
+                <input
+                  type="text"
+                  inputMode="text"
+                  value={thumbnailTimestampInput}
+                  onChange={(e) => {
+                    setThumbnailTimestampInput(e.target.value);
+                    const parsed = parseTimestampInput(e.target.value);
+                    if (parsed !== null) setThumbnailTimestamp(parsed);
+                  }}
+                  placeholder="0:15"
+                  aria-label="Thumbnail timestamp (MM:SS or seconds)"
+                  title="Enter timestamp (e.g. 15 or 1:30)"
+                  className="w-16 px-2 py-2 bg-transparent text-xs font-mono text-slate-200 placeholder:text-slate-500 border-r border-white/[0.07] focus:outline-none focus:bg-white/[0.04]"
+                />
+                <button
+                  type="button"
+                  disabled={isSnapping}
+                  onClick={() => handleCaptureThumbnail()}
+                  className="flex items-center gap-1.5 px-3 py-2 hover:bg-white/[0.08] text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                  title="Snap frame at timestamp (requires Google Drive CORS access)"
+                >
+                  <Camera className={`w-3.5 h-3.5 text-indigo-400 ${isSnapping ? 'animate-pulse' : ''}`} />
+                  <span>{isSnapping ? 'Capturing...' : 'Snap Frame'}</span>
+                </button>
+              </div>
+
+              {/* Grab Frame directly from the active Google Drive Preview iframe */}
+              {activePlayer === 'embed' && (
+                <button
+                  type="button"
+                  disabled={isSnapping}
+                  onClick={handleCaptureTabFrame}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#191D29] hover:bg-white/[0.08] border border-white/[0.07] text-slate-200 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+                  title="Pause Drive player at any timestamp, then click to grab the exact visible frame"
+                >
+                  <Monitor className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="hidden sm:inline">Grab Tab</span>
+                </button>
+              )}
 
               {/* Upload Custom Thumbnail Button & Hidden File Input */}
               <input

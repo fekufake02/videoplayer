@@ -39,7 +39,7 @@ export function VideoSuggestions({ current, items }: { current: Media; items: Su
   const [filter, setFilter] = useState<Filter>('Related');
   const [order, setOrder] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(true);
-  const [remote, setRemote] = useState(false);
+  const [remote, setRemote] = useState(true);
   const [limit, setLimit] = useState(8);
   const { user, settings, isLocked, isPrivacyActive } = useAuth();
   const useProgress = !!settings?.saveWatchHistory && !isLocked && !isPrivacyActive;
@@ -93,7 +93,7 @@ export function VideoSuggestions({ current, items }: { current: Media; items: Su
           {results.length > limit && <button type="button" onClick={() => setLimit(limit + 8)}>Show more</button>}
           {!hidden && <label title="External image hosts can see your IP address">
             <input type="checkbox" checked={remote} onChange={event => setRemote(event.target.checked)} />
-            Load external thumbnails
+            Show external thumbnails
           </label>}
         </footer>
       </>}

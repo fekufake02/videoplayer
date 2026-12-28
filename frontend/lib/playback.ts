@@ -87,6 +87,10 @@ export function driveSources(video: Parameters<typeof driveDownloadUrl>[0]): str
 
 export function previewSources(item: { directMediaUrl?: string; sourceUrl?: string; embedUrl?: string } | null): string[] {
   if (!item) return [];
+  const results: string[] = [];
+  const add = (candidate: string) => {
+    if (candidate && !results.includes(candidate)) results.push(candidate);
+  };
   for (const raw of [item.directMediaUrl, item.sourceUrl, item.embedUrl]) {
     if (!raw) continue;
     try {
@@ -95,13 +99,15 @@ export function previewSources(item: { directMediaUrl?: string; sourceUrl?: stri
       if (['drive.google.com', 'drive.usercontent.google.com'].includes(url.hostname)) {
         const id = url.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([\w-]+)/)?.[1] || url.searchParams.get('id');
         if (id && /^[\w-]+$/.test(id)) {
-          return driveSources({ driveFileId: id, driveStreamUrl: raw, driveViewUrl: raw === item.sourceUrl ? item.embedUrl : item.sourceUrl });
+          for (const candidate of driveSources({ driveFileId: id, driveStreamUrl: raw, driveViewUrl: raw === item.sourceUrl ? item.embedUrl : item.sourceUrl })) {
+            add(candidate);
+          }
         }
         continue;
       }
       if (/\.(mp4|m4v|webm|mov|m3u8|m2?ts|mts|flv|ogv|mkv)$/i.test(url.pathname)
-        || (raw === item.directMediaUrl && !officialFrame(raw))) return [url.href];
+        || (raw === item.directMediaUrl && !officialFrame(raw))) add(url.href);
     } catch { /* Try a file URL from older metadata. */ }
   }
-  return [];
+  return results;
 }
