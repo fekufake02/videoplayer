@@ -1,0 +1,14 @@
+.feedback, .notice {
+  position: absolute;
+  z-index: 45;
+  transform: translate(-50%, -50%);
+  background: #101423ec;
+  color: white;
+  border: 1px solid #ffffff30;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 6px 26px #0005;
+}
+.feedback { top: 45%; padding: 12px 19px; pointer-events: none; font-size: 18px; font-weight: 650; }
+.notice { top: 26%; left: 50%; padding: 10px 15px; white-space: nowrap; font-size: 12px; cursor: pointer; }
+.notice:hover { background: #34385b; }

@@ -432,7 +432,10 @@ async function initialDriveFolderSync() {
     console.warn('Initial Drive sync warning:', err);
   }
 }
-setTimeout(initialDriveFolderSync, 500);
+// The Render API owns folder sync when an external backend is configured.
+if (!process.env.NEXT_PUBLIC_BACKEND_URL && (process.env.GOOGLE_DRIVE_FOLDER_ID || process.env.GOOGLE_DRIVE_FOLDER_URL)) {
+  setTimeout(initialDriveFolderSync, 500);
+}
 
 function saveVideosToDisk() {
   try {
@@ -2016,6 +2019,13 @@ export async function POST(
 
   // 8. Clear Watch History: /api/settings/clear-history
   if (path === 'settings/clear-history') {
+    if (!checkRequestAuth(req)) return NextResponse.json({ success: false }, { status: 401 });
+    globalDriveVideos.forEach(v => { v.playCount = 0; });
+    saveDriveVideosToDisk();
+    globalEmbedVideos.forEach(v => { v.playCount = 0; v.lastPlayedAt = undefined; });
+    saveEmbedVideosToDisk();
+    const embeds = await getMongoEmbedsCollection();
+    if (embeds) await embeds.updateMany({}, { $set: { playCount: 0 }, $unset: { lastPlayedAt: '' } });
     Array.from(globalVideos.values()).forEach((v) => {
       v.lastPosition = 0;
       v.lastPlayedAt = undefined;
@@ -2517,6 +2527,7 @@ export async function POST(
 
   // 16. Record Embed Play: POST /api/embeds/:id/play
   if (slug.length === 3 && slug[0] === 'embeds' && slug[2] === 'play') {
+    if (!globalSettings.saveWatchHistory) return NextResponse.json({ success: true });
     const embedId = slug[1];
     const col = await getMongoEmbedsCollection();
     if (col && mongoose.Types.ObjectId.isValid(embedId)) {
@@ -2632,6 +2643,7 @@ export async function PATCH(
 
   // 2. Update Playback Progress: /api/videos/:id/progress
   if (slug.length === 3 && slug[0] === 'videos' && slug[2] === 'progress') {
+    if (!globalSettings.saveWatchHistory) return NextResponse.json({ success: true });
     const videoId = slug[1];
     const body = await req.json();
     const video = globalVideos.get(videoId);

@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { clearDriveVideosCache } from '../../lib/driveState';
+import { setEmbedVideosCache } from '../../lib/embedState';
+import { clearDeviceHistory } from '../../lib/watchHistory';
 import { useAuth } from '../../context/AuthContext';
 import { Navbar } from '../../components/Navbar';
 import { api } from '../../lib/api';
@@ -34,7 +37,7 @@ type SettingsTab = 'privacy' | 'player' | 'decoy' | 'biometrics' | 'security';
 
 export default function SettingsPage() {
   const {
-    settings,
+    settings, user,
     updateUserSettings,
     refreshSettings,
     isAuthenticated,
@@ -196,6 +199,9 @@ export default function SettingsPage() {
     try {
       const res = await api.clearWatchHistory();
       if (res.success) {
+        clearDeviceHistory(user?.id || '');
+        clearDriveVideosCache();
+        setEmbedVideosCache([]);
         setConfirmClearHistory(false);
         setHistoryClearMsg(res.message || 'Watch history successfully cleared.');
         setTimeout(() => setHistoryClearMsg(''), 4000);
@@ -559,12 +565,12 @@ export default function SettingsPage() {
                 <div className="flex items-center justify-between p-3.5 bg-background-secondary rounded-lg border border-border">
                   <div>
                     <span className="text-xs sm:text-sm font-medium text-text-primary block">Record Watch Progress</span>
-                    <span className="text-xs text-text-muted">Track progress bar on cards and continue watching shelf</span>
+                    <span className="text-xs text-text-muted">Keep your place on this browser. Vault progress also syncs with your account.</span>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer shrink-0">
                     <input
                       type="checkbox"
-                      checked={saveWatchHistory}
+                      aria-label="Record watch progress" checked={saveWatchHistory}
                       onChange={(e) => setSaveWatchHistory(e.target.checked)}
                       className="sr-only peer"
                     />

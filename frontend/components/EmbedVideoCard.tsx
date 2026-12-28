@@ -120,7 +120,7 @@ export const EmbedVideoCard: React.FC<EmbedVideoCardProps> = ({
   return (
     <div
       id={`embed-video-card-${video._id}`}
-      className={`group relative bg-[#131620] border border-white/[0.08] rounded-[14px] overflow-hidden transition-all duration-200 ${
+      className={`media-card group relative bg-[#131620] border border-white/[0.08] rounded-[14px] overflow-hidden transition-all duration-200 ${
         viewMode === 'list' ? 'flex flex-col sm:flex-row items-stretch' : 'flex flex-col'
       } hover:bg-[#191D29] hover:border-white/[0.14] select-none`}
     >

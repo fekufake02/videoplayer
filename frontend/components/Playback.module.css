@@ -98,10 +98,18 @@
   .panel .row > div:first-child { flex: 1; justify-content: space-between; }
   .panel .row > div:first-child > button[data-play] {
     color: #12141a;
-    background: #fbbf24;
+    background: #d5ddff;
     min-width: 40px;
     min-height: 40px;
     border-radius: 50%;
   }
   .row button svg { width: 18px; height: 18px; }
+}
+
+.stage { background: #020308; box-shadow: 0 12px 48px #0006; }
+.stage .panel { background: linear-gradient(180deg,#0c1020a6,#090c16ef); border-color: #ffffff16; }
+.stage .panel button[data-play] { background: #d5ddff; color: #141a30; border-radius: 50%; }
+.stage .panel button[data-play]:hover { background: white; }
+@container stage (max-width: 530px) {
+  .stage .panel { background: linear-gradient(transparent,#060813b0 40%,#060813f2); }
 }

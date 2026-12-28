@@ -1,5 +1,6 @@
 'use client';
 
+import { LibraryOverview } from '@/components/LibraryOverview';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../context/AuthContext';
@@ -436,6 +437,7 @@ export default function EmbedVideosPage() {
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6">
+          {!searchQuery && <LibraryOverview source="embed" videos={embeds} />}
           {/* Top Video Link Embed Bar */}
           <section className="bg-[#131620] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

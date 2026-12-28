@@ -2,6 +2,8 @@ import { Response } from 'express';
 import { z } from 'zod';
 import argon2 from 'argon2';
 import { Settings } from '../models/Settings';
+import { EmbedVideo } from '../models/EmbedVideo';
+import { DriveVideo } from '../models/DriveVideo';
 import { Video } from '../models/Video';
 import { User } from '../models/User';
 import { AuthenticatedRequest } from '../middleware/auth';
@@ -84,6 +86,8 @@ export const updateSettings = async (req: AuthenticatedRequest, res: Response): 
 
 export const clearHistory = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
+    await EmbedVideo.updateMany({}, { $unset: { lastPlayedAt: 1 }, $set: { playCount: 0 } });
+    await DriveVideo.updateMany({}, { $set: { playCount: 0 } });
     await Video.updateMany(
       {},
       {

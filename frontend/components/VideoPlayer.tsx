@@ -3,6 +3,7 @@
 import styles from '@/components/Playback.module.css';
 import { recoveryBudget } from '@/lib/playback';
 
+import { useViewing } from '@/hooks/useViewing';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { IVideo } from '../types';
@@ -200,7 +201,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscapeForced, setIsLandscapeForced] = useState(false);
   const [showControls, setShowControls] = useState(true);
-  const [showResumePrompt, setShowResumePrompt] = useState(false);
+  const playbackStarted = useRef(false);
+  const viewing = useViewing(videoRef, 'vault', video._id, true, video.lastPosition);
   const [hasRecordedPlay, setHasRecordedPlay] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -418,15 +420,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
   const pinchStartRef = useRef<{ dist: number; scale: number; center: { x: number; y: number } } | null>(null);
 
-  // Double tap feedback state
-  const [seekFeedback, setSeekFeedback] = useState<{
-    direction: 'left' | 'right';
-    timestamp: number;
-  } | null>(null);
-
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastSavedPositionRef = useRef<number>(0);
-  const lastTapRef = useRef<{ time: number; x: number }>({ time: 0, x: 0 });
   const isPlayingRef = useRef(false);
 
   useEffect(() => {
@@ -488,17 +483,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     lockApp();
   };
 
-  // Resume prompt: Minimal banner that auto-vanishes after exactly 2s if untouched
-  useEffect(() => {
-    if (video.lastPosition && video.lastPosition > 10 && settings?.autoResume !== false) {
-      setShowResumePrompt(true);
-      const timer = setTimeout(() => {
-        setShowResumePrompt(false);
-      }, 2000);
-      return () => clearTimeout(timer);
-    }
-  }, [video.lastPosition, settings]);
-
   // Handle Video Metadata Loaded
   const handleLoadedMetadata = () => {
     if (videoRef.current) {
@@ -522,10 +506,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           videoRef.current.currentTime = target;
           setCurrentTime(target);
           currentTimeRef.current = target;
-        } catch {}
-      } else if (settings?.autoResume && video.lastPosition && !showResumePrompt && currentTimeRef.current < 1) {
-        try {
-          videoRef.current.currentTime = video.lastPosition;
         } catch {}
       }
       setIsMediaReady(true);
@@ -1345,48 +1325,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     isDraggingRef.current = false;
   };
 
-  // Video Tap / Double-tap detection
-  const handleVideoTouchOrClick = (e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => {
-    if (isDraggingRef.current || (zoomScale > 1.05 && pinchStartRef.current)) return;
-
-    const now = Date.now();
-    const isTouch = 'touches' in e;
-    const clientX = isTouch
-      ? (e as React.TouchEvent).changedTouches[0]?.clientX || 0
-      : (e as React.MouseEvent).clientX;
-
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const relativeX = clientX - rect.left;
-    const width = rect.width;
-
-    const timeDiff = now - lastTapRef.current.time;
-    const distDiff = Math.abs(clientX - lastTapRef.current.x);
-
-    // Double tap within 320ms for instant 10s skip
-    if (timeDiff < 320 && distDiff < 60) {
-      if (relativeX < width * 0.35) {
-        skip(-10);
-        setSeekFeedback({ direction: 'left', timestamp: now });
-        setTimeout(() => setSeekFeedback(null), 600);
-      } else if (relativeX > width * 0.65) {
-        skip(10);
-        setSeekFeedback({ direction: 'right', timestamp: now });
-        setTimeout(() => setSeekFeedback(null), 600);
-      } else {
-        togglePlay();
-      }
-      lastTapRef.current = { time: 0, x: 0 };
-    } else {
-      lastTapRef.current = { time: now, x: clientX };
-      togglePlay();
-    }
-  };
-
   // Save Progress API Handler
   const saveProgress = useCallback(
     async (pos: number) => {
-      if (Math.abs(pos - lastSavedPositionRef.current) < 3) return;
+      if (!playbackStarted.current || !viewing.save || !Number.isFinite(pos) || Math.abs(pos - lastSavedPositionRef.current) < 1) return;
       lastSavedPositionRef.current = pos;
       try {
         await api.updateProgress(video._id, Math.floor(pos), Math.floor(duration));
@@ -1394,7 +1336,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         console.error('Failed to save playback progress:', err);
       }
     },
-    [video._id, duration]
+    [video._id, duration, viewing.save]
   );
 
   // Time Update Handler
@@ -1426,11 +1368,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       return;
     }
 
-    if (Math.floor(cur) % 10 === 0) {
+    if (!videoRef.current.paused && !videoRef.current.seeking && Math.abs(cur - lastSavedPositionRef.current) >= 20) {
       saveProgress(cur);
     }
 
-    if (!hasRecordedPlay && cur >= 10) {
+    if (viewing.save && !videoRef.current.paused && !hasRecordedPlay && cur >= 10) {
       setHasRecordedPlay(true);
       api.recordPlay(video._id).catch(() => {});
     }
@@ -1689,6 +1631,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             onCanPlay={handleMediaReady}
             onCanPlayThrough={handleMediaReady}
             onPlaying={() => {
+              playbackStarted.current = true;
               pendingPlayRef.current = false;
               recoveryStageRef.current = 'none';
               mpegtsRetryCountRef.current = 0;
@@ -1749,7 +1692,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       {/* Invisible Touch/Click Layer for gestures & tap-to-toggle */}
       <div
         className="absolute inset-0 z-10 cursor-pointer"
-        onClick={handleVideoTouchOrClick}
+        onClick={e => { if (!isDraggingRef.current && !pinchStartRef.current) viewing.click(e, togglePlay, skip, skipInterval); }}
       />
 
       {/* 5-Second Autoplay Next Video Countdown Overlay */}
@@ -1821,23 +1764,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       )}
 
       {/* Double Tap Seek Feedback Ripple Animations */}
-      {seekFeedback && (
-        <div className="absolute inset-0 z-[25] pointer-events-none flex items-center justify-between px-6 sm:px-16">
-          {seekFeedback.direction === 'left' && (
-            <div className="flex flex-col items-center gap-0.5 sm:gap-1 bg-black/80 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl sm:rounded-2xl border border-white/20 text-amber-400 animate-pulse shadow-2xl">
-              <RotateCcw className="w-5 h-5 sm:w-7 sm:h-7 animate-spin-once" />
-              <span className="text-[10px] sm:text-xs font-extrabold font-mono tracking-wide">-10s</span>
-            </div>
-          )}
-          <div className="flex-1" />
-          {seekFeedback.direction === 'right' && (
-            <div className="flex flex-col items-center gap-0.5 sm:gap-1 bg-black/80 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl sm:rounded-2xl border border-white/20 text-amber-400 animate-pulse shadow-2xl">
-              <RotateCw className="w-5 h-5 sm:w-7 sm:h-7 animate-spin-once" />
-              <span className="text-[10px] sm:text-xs font-extrabold font-mono tracking-wide">+10s</span>
-            </div>
-          )}
-        </div>
-      )}
+      {viewing.overlay}
 
       {/* Center Buffering Spinner (only when playing and buffering, never over error modal) */}
       {isWaiting && isPlaying && !hasPlaybackError && (
@@ -1928,38 +1855,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Minimal 2-Second Auto-Dismiss Resume Prompt */}
-      {showResumePrompt && !isWaiting && isMediaReady && (
-        <div className="absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-40 flex items-center gap-1.5 sm:gap-2 bg-zinc-950/90 backdrop-blur-md px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-full border border-amber-400/40 shadow-2xl animate-fade-in text-[11px] sm:text-xs select-none">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              if (videoRef.current && video.lastPosition) {
-                videoRef.current.currentTime = video.lastPosition;
-              }
-              setShowResumePrompt(false);
-            }}
-            className="flex items-center gap-1.5 font-bold text-amber-400 hover:text-amber-300 transition-colors cursor-pointer"
-          >
-            <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 animate-pulse shrink-0" />
-            <span>
-              Resume at <span className="font-mono text-white underline">{resumePositionFormatted}</span>
-            </span>
-          </button>
-          <div className="w-[1px] h-2.5 sm:h-3 bg-white/20" />
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowResumePrompt(false);
-            }}
-            className="text-zinc-400 hover:text-white p-0.5 rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
-            title="Dismiss"
-          >
-            <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-          </button>
         </div>
       )}
 
@@ -2146,16 +2041,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               )}
 
               <button
-                data-jump="" onClick={() => skip(-10)}
-                title="Rewind 10s (Left Arrow)"
+                data-jump="" onClick={() => skip(-skipInterval)}
+                title={`Rewind ${skipInterval}s`}
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
 
               <button
-                data-jump="" onClick={() => skip(10)}
-                title="Forward 10s (Right Arrow)"
+                data-jump="" onClick={() => skip(skipInterval)}
+                title={`Forward ${skipInterval}s`}
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />

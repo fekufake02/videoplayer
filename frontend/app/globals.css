@@ -124,3 +124,26 @@ input[type="range"]::-moz-range-thumb {
 .animate-fade-in {
   animation: fadeIn 180ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
+
+/* Shared library surfaces */
+#main-navbar { background: rgb(12 15 25 / 94%); border-color: #ffffff12; }
+#main-navbar input[type=text] { border-radius: 14px; background: #181d2c; font-size: 14px; }
+#main-navbar input[type=text]:focus { outline: 2px solid #9ca9ff; outline-offset: 2px; }
+main { min-width: 0; }
+main h1 { text-wrap: balance; overflow-wrap: anywhere; letter-spacing: -.025em; }
+.media-card { background: #111622; border-radius: 17px; transition: background-color .18s, border-color .18s, box-shadow .18s; }
+.media-card:focus-within { border-color: #acb7ff; }
+.media-card a[title] { font-size: 15px; line-height: 1.4; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.media-card img { transition: transform .24s ease, opacity .2s ease; }
+@media (hover: hover) {
+  .media-card:hover { background: #191f30; border-color: #909fdd55; box-shadow: 0 8px 22px #0003; }
+}
+@media (pointer: coarse) {
+  #main-navbar button, .media-card button { min-width: 38px; min-height: 38px; }
+  #main-navbar input[type=text] { font-size: 16px; }
+}
+@media (max-width: 420px) {
+  #main-navbar > div:first-child { padding-inline: 10px; gap: 6px; }
+  #main-navbar > div:first-child > div { gap: 4px; min-width: 0; }
+  #main-navbar button { min-width: 32px; }
+}

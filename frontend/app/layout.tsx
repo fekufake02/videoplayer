@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Outfit } from 'next/font/google';
+
 import './globals.css';
 import { AuthProvider } from '../context/AuthContext';
 import { UploadProvider } from '../context/UploadContext';
@@ -8,12 +8,6 @@ import { PrivacyOverlay, ProtectedContentWrapper } from '../components/PrivacyOv
 import { DecoyInterfaceWrapper } from '../components/DecoyInterfaceWrapper';
 import { UploadDock } from '../components/UploadDock';
 import { UploadModal } from '../components/UploadModal';
-
-const outfit = Outfit({
-  subsets: ['latin'],
-  variable: '--font-outfit',
-  fallback: ['system-ui', 'sans-serif'],
-});
 
 export const metadata: Metadata = {
   title: 'My Vault - Media & Video Player',
@@ -45,8 +39,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`dark ${outfit.variable}`}>
-      <body className="bg-background text-text-primary min-h-screen flex flex-col font-sans selection:bg-accent/30 selection:text-white antialiased">
+    <html lang="en" className="dark">
+      <body className="bg-background text-text-primary min-h-screen flex flex-col selection:bg-accent/30 selection:text-white antialiased">
         <AuthProvider>
           <PipProvider>
             <UploadProvider>
