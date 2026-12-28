@@ -58,6 +58,22 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [previewLoaded, setPreviewLoaded] = useState(false);
   const [currentFrameTime, setCurrentFrameTime] = useState<number>(-1);
+  const dragRef = useRef<AbortController | null>(null);
+
+  const cancelDrag = useCallback(() => {
+    dragRef.current?.abort();
+    dragRef.current = null;
+    setIsScrubbing(false);
+    setScrubTime(null);
+    setHoverPosition(null);
+    setHoverTime(null);
+  }, []);
+
+  useEffect(() => {
+    cancelDrag();
+    return () => dragRef.current?.abort();
+  }, [videoSrc, cancelDrag]);
+
   const isSeekingRef = useRef(false);
   const pendingSeekTimeRef = useRef<number | null>(null);
   const seekTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -201,7 +217,10 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
 
   // Mouse Click & Slide Scrubbing (visual 60fps preview while dragging, single clean range seek on release)
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || dragRef.current) return;
     e.preventDefault();
+    dragRef.current = new AbortController();
+    const { signal } = dragRef.current;
     setIsScrubbing(true);
     const { time, pos } = getTimeFromX(e.clientX);
     setScrubTime(time);
@@ -218,22 +237,20 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
 
     const onGlobalMouseUp = (upEvent: MouseEvent) => {
       const { time: finalTime } = getTimeFromX(upEvent.clientX);
+      cancelDrag();
       onSeek(finalTime);
-      setIsScrubbing(false);
-      setScrubTime(null);
-      setHoverPosition(null);
-      setHoverTime(null);
-      window.removeEventListener('mousemove', onGlobalMouseMove);
-      window.removeEventListener('mouseup', onGlobalMouseUp);
     };
 
-    window.addEventListener('mousemove', onGlobalMouseMove);
-    window.addEventListener('mouseup', onGlobalMouseUp);
+    window.addEventListener('mousemove', onGlobalMouseMove, { signal });
+    window.addEventListener('mouseup', onGlobalMouseUp, { signal });
+    window.addEventListener('blur', cancelDrag, { signal });
   };
 
   // Touch Scrubbing
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 0) return;
+    if (e.touches.length !== 1 || dragRef.current) return;
+    dragRef.current = new AbortController();
+    const { signal } = dragRef.current;
     setIsScrubbing(true);
     const touch = e.touches[0];
     const { time, pos } = getTimeFromX(touch.clientX);
@@ -242,8 +259,8 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
     setHoverTime(time);
 
     const onGlobalTouchMove = (moveEvent: TouchEvent) => {
-      if (moveEvent.touches.length === 0) return;
-      const t = moveEvent.touches[0];
+      const t = Array.from(moveEvent.touches).find(item => item.identifier === touch.identifier);
+      if (!t) return;
       const { time: moveTime, pos: movePos } = getTimeFromX(t.clientX);
       setScrubTime(moveTime);
       setHoverPosition(movePos);
@@ -251,23 +268,17 @@ export const BufferingIndicator: React.FC<BufferingIndicatorProps> = ({
     };
 
     const onGlobalTouchEnd = (endEvent: TouchEvent) => {
-      if (endEvent.changedTouches.length > 0) {
-        const t = endEvent.changedTouches[0];
-        const { time: finalTime } = getTimeFromX(t.clientX);
-        onSeek(finalTime);
-      }
-      setIsScrubbing(false);
-      setScrubTime(null);
-      setHoverPosition(null);
-      setHoverTime(null);
-      window.removeEventListener('touchmove', onGlobalTouchMove);
-      window.removeEventListener('touchend', onGlobalTouchEnd);
-      window.removeEventListener('touchcancel', onGlobalTouchEnd);
+      const t = Array.from(endEvent.changedTouches).find(item => item.identifier === touch.identifier);
+      if (!t) return;
+      const { time: finalTime } = getTimeFromX(t.clientX);
+      cancelDrag();
+      onSeek(finalTime);
     };
 
-    window.addEventListener('touchmove', onGlobalTouchMove, { passive: false });
-    window.addEventListener('touchend', onGlobalTouchEnd);
-    window.addEventListener('touchcancel', onGlobalTouchEnd);
+    window.addEventListener('touchmove', onGlobalTouchMove, { passive: true, signal });
+    window.addEventListener('touchend', onGlobalTouchEnd, { signal });
+    window.addEventListener('touchcancel', cancelDrag, { signal });
+    window.addEventListener('blur', cancelDrag, { signal });
   };
 
   // Active Chapter under hover
