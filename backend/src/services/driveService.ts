@@ -114,7 +114,7 @@ export class DriveService {
                   size: parseInt(f.size || '0', 10),
                   thumbnailUrl: `https://drive.google.com/thumbnail?id=${f.id}&sz=w1280`,
                   driveViewUrl: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
-                  driveStreamUrl: `https://drive.google.com/uc?export=download&id=${f.id}`,
+                  driveStreamUrl: f.webContentLink || `https://drive.google.com/uc?export=download&id=${f.id}`,
                 });
               }
             }

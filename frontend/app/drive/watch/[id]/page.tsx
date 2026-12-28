@@ -1,7 +1,7 @@
 'use client';
 
 import styles from '@/components/Playback.module.css';
-import { recoveryBudget, driveDownloadUrl, drivePreviewUrl } from '@/lib/playback';
+import { recoveryBudget, driveDownloadUrl, driveSources, drivePreviewUrl } from '@/lib/playback';
 
 import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -136,7 +136,9 @@ export default function DriveWatchPage() {
   const { bufferedRanges, percentBuffered } = useBufferedSegments(videoRef as any);
   const { startFloatingPip } = usePip();
 
-  const streamSrc = useMemo(() => video ? driveDownloadUrl(video) : '', [video]);
+  const [sourceIndex, setSourceIndex] = useState(0);
+  const sources = useMemo(() => video ? driveSources(video) : [], [video]);
+  const streamSrc = sources[sourceIndex] || sources[0] || '';
 
   const detectDriveEngine = useCallback(
     (url: string): 'native' | 'hls' | 'mpegts' => {
@@ -203,6 +205,7 @@ export default function DriveWatchPage() {
     setEmbedLoaded(false);
     setEmbedKey(0);
     setStreamNonce(0);
+    setSourceIndex(0);
     pendingSeekRef.current = null;
     pendingPlayAfterLoadRef.current = false;
     isSeekingRef.current = false;
@@ -565,6 +568,10 @@ export default function DriveWatchPage() {
     setShowSourceMenu(false);
     retryCountRef.current = 0;
 
+    if (activePlayer === 'embed' || nativeError) {
+      setSourceIndex(0);
+      setStreamNonce(n => n + 1);
+    }
     if (pref === 'embed') {
       handleSwitchPlayer('embed', 'Switched to Google Drive Preview');
     } else if (pref === 'native') {
@@ -597,9 +604,7 @@ export default function DriveWatchPage() {
         retryCountRef.current = 0;
         setIsBuffering(true);
         setStreamNonce((n) => n + 1);
-        if (engineMode === 'native') {
-          el.load();
-        }
+
         resetControlsTimeout();
         return;
       }
@@ -741,10 +746,8 @@ export default function DriveWatchPage() {
     setNativeError('');
     setIsBuffering(true);
     setStreamNonce((n) => n + 1);
-    if (engineMode === 'native' && videoRef.current) {
-      videoRef.current.load();
-    }
-  }, [engineMode]);
+    setSourceIndex(0);
+  }, []);
 
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
@@ -807,15 +810,21 @@ export default function DriveWatchPage() {
 
     const resumeAt = currentTimeRef.current || el?.currentTime || 0;
 
+    if (engineMode === 'native' && sources[sourceIndex + 1]) {
+      if (resumeAt > 0) pendingSeekRef.current = resumeAt;
+      pendingPlayAfterLoadRef.current ||= isPlaying;
+      setIsBuffering(true);
+      setSourceIndex(sourceIndex + 1);
+      setStreamNonce(n => n + 1);
+      return;
+    }
     // Retry transient network or chunk-seek decode errors up to 2 times before escalating
-    if ((mediaError?.code === 2 || mediaError?.code === 3) && retryCountRef.current < 2 && el) {
+    if (sources.length === 1 && (mediaError?.code === 2 || mediaError?.code === 3) && retryCountRef.current < 2 && el) {
       retryCountRef.current += 1;
       if (resumeAt > 0) pendingSeekRef.current = resumeAt;
       pendingPlayAfterLoadRef.current = isPlaying;
       setIsBuffering(true);
-      setTimeout(() => {
-        setStreamNonce((n) => n + 1);
-      }, 350);
+      setStreamNonce((n) => n + 1);
       return;
     }
 
@@ -844,11 +853,23 @@ export default function DriveWatchPage() {
       setIsBuffering(false);
       setNativeError(
         mediaError?.code === 4
-          ? 'This video codec or container could not be decoded natively in this browser. Switch to Google Drive Preview or Download.'
+          ? 'Drive did not return playable video. Check sharing permissions or try Google Drive Preview.'
           : 'Drive stream interrupted. Retry stream or switch to Google Drive Preview.'
       );
     }
-  }, [video?.originalFilename, video?.mimeType, engineMode, playbackPreference, isPlaying, handleSwitchPlayer]);
+  }, [sources, sourceIndex, video?.originalFilename, video?.mimeType, engineMode, playbackPreference, isPlaying, handleSwitchPlayer]);
+
+  // A pending initial response never reaches the existing post-play stall handler.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || engineMode !== 'native' || activePlayer !== 'native' || nativeError || sources.length < 2) return;
+    const timer = window.setTimeout(() => {
+      if (el === videoRef.current && el.readyState === 0 && el.networkState === el.NETWORK_LOADING) {
+        handleNativeVideoError();
+      }
+    }, 20000);
+    return () => window.clearTimeout(timer);
+  }, [activePlayer, engineMode, streamNonce, handleNativeVideoError, nativeError, sources, loading, isLoading]);
 
   const handleDirectSeek = (time: number) => {
     seekToTime(time);

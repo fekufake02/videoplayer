@@ -1,7 +1,7 @@
 import { rankedSuggestions, type Media, type Suggestion } from './suggestions';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { driveDownloadUrl, drivePreviewUrl, seekTarget, officialFrame, recoveryBudget } from './playback';
+import { driveSources, previewSources, driveDownloadUrl, drivePreviewUrl, seekTarget, officialFrame, recoveryBudget } from './playback';
 import { extractEmbedMetadata } from './embedExtractor';
 
 test('Drive playback goes directly to the provider and keeps access keys', () => {
@@ -60,5 +60,33 @@ test('ranking excludes duplicates and the current item and prioritizes shared ta
   assert.deepEqual(rankedSuggestions(current, items, 'Related').map(i => i.video._id), ['3', '2']);
   for (const filter of ['Favorites', 'Under 10 min', 'Unplayed'] as const) {
     assert.deepEqual(rankedSuggestions(current, items, filter).map(i => i.video._id), ['3']);
+  }
+});
+
+test('Drive uses the supplied download URL and only forwards the file key to the alternate', () => {
+  const supplied = 'https://drive.google.com/uc?id=file&export=download&token=private';
+  const sources = driveSources({ driveFileId: 'file', driveStreamUrl: supplied,
+    driveViewUrl: 'https://drive.google.com/file/d/file/view?resourcekey=abc' });
+  assert.deepEqual(sources, [
+    supplied + '&resourcekey=abc',
+    'https://drive.usercontent.google.com/download?id=file&export=download&resourcekey=abc',
+  ]);
+  const cdn = 'https://media.example.org/movie.webm?sig=test';
+  assert.deepEqual(driveSources({ driveFileId: 'file', driveStreamUrl: cdn }), [cdn]);
+});
+
+test('Direct Preview resolves saved file links and Drive shares without treating provider pages as files', () => {
+  const file = 'https://media.example.org/movie.m3u8?sig=a%2Fb';
+  assert.deepEqual(previewSources({ sourceUrl: file }), [file]);
+  assert.deepEqual(previewSources({ directMediaUrl: 'https://cdn.example.org/play?sig=test' }),
+    ['https://cdn.example.org/play?sig=test']);
+  assert.deepEqual(previewSources({ directMediaUrl: 'https://www.youtube.com/watch?v=id' }), []);
+  assert.deepEqual(previewSources({ sourceUrl: 'https://example.org/watch?file=movie.mp4' }), []);
+  assert.deepEqual(previewSources({ directMediaUrl: 'javascript:example.mp4' }), []);
+  const drive = previewSources({ sourceUrl: 'https://drive.google.com/file/d/file/view?resourcekey=abc' });
+  assert.equal(drive.length, 2);
+  for (const source of drive) {
+    assert.equal(new URL(source).searchParams.get('resourcekey'), 'abc');
+    assert.equal(new URL(source).searchParams.get('id'), 'file');
   }
 });
