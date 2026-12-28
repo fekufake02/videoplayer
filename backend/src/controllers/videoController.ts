@@ -729,30 +729,7 @@ export const toggleFavorite = async (req: AuthenticatedRequest, res: Response): 
   }
 };
 
-export const proxyUpload = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-  try {
-    const storageKey = req.query.key as string;
-    const storageAccount = (req.query.storageAccount as StorageAccount) || 'account2';
-    if (!storageKey) {
-      res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Missing storageKey parameter' } });
-      return;
-    }
 
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-    }
-    const buffer = Buffer.concat(chunks);
-
-    const contentType = req.headers['content-type'] || 'application/octet-stream';
-    await b2Service.uploadObjectStream(storageKey, buffer, contentType, storageAccount);
-
-    res.status(200).json({ success: true, message: 'Upload completed via proxy' });
-  } catch (error: any) {
-    console.error('Proxy upload error:', error);
-    res.status(500).json({ success: false, error: { code: 'PROXY_UPLOAD_FAILED', message: error.message || 'Proxy upload failed' } });
-  }
-};
 
 /**
  * Get random video suggestions (6 videos) directly from MongoDB and B2

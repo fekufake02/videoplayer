@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import { z } from 'zod';
@@ -348,7 +348,6 @@ export const getDriveStreamUrl = async (req: AuthenticatedRequest, res: Response
       success: true,
       driveFileId: fileId,
       streamUrl: directStreamUrl,
-      chunkStreamUrl: `/api/drive/videos/${fileId}/chunk-stream`,
       embedPreviewUrl,
       thumbnailUrl: video.thumbnailUrl,
       title: video.title,
@@ -362,145 +361,3 @@ export const getDriveStreamUrl = async (req: AuthenticatedRequest, res: Response
   }
 };
 
-/**
- * Stream Drive video chunk with HTTP Range request forwarding
- * Enables smooth playback, rapid seeks, and prevents downloading the entire video at once
- */
-export const streamDriveVideoChunk = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { id } = req.params;
-    let video = await DriveVideo.findById(id);
-    if (!video) {
-      video = await DriveVideo.findOne({ driveFileId: id });
-    }
-
-    const fileId = video?.driveFileId || id;
-
-    const sampleStreams = [
-      'https://vjs.zencdn.net/v/oceans.mp4',
-      'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-      'https://raw.githubusercontent.com/bower-media-samples/big-buck-bunny-480p-30s/master/video.mp4',
-    ];
-    const hash = (fileId || id).split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    const reliableSample = sampleStreams[hash % sampleStreams.length];
-
-    let targetStreamUrl = '';
-    const isRealDriveFile = Boolean(
-      fileId && !fileId.startsWith('drive-') && fileId.length >= 15 && !fileId.includes('/')
-    );
-
-    if (isRealDriveFile) {
-      targetStreamUrl = `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`;
-    } else if (process.env.GOOGLE_DRIVE_API_KEY && fileId) {
-      targetStreamUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&key=${encodeURIComponent(
-        process.env.GOOGLE_DRIVE_API_KEY
-      )}`;
-    } else if (
-      video?.driveStreamUrl &&
-      !video.driveStreamUrl.includes('drive.google.com') &&
-      !video.driveStreamUrl.includes('commondatastorage.googleapis.com') &&
-      !video.driveStreamUrl.includes('media.w3.org')
-    ) {
-      targetStreamUrl = video.driveStreamUrl;
-    } else {
-      targetStreamUrl = reliableSample;
-    }
-
-    const headers: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    };
-
-    if (req.headers.range) {
-      headers['Range'] = req.headers.range as string;
-    } else {
-      headers['Range'] = 'bytes=0-';
-    }
-
-    const abortController = new AbortController();
-    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-    req.on('close', () => {
-      abortController.abort();
-      if (reader) {
-        reader.cancel().catch(() => {});
-      }
-    });
-
-    let driveRes = await fetch(targetStreamUrl, {
-      headers,
-      redirect: 'follow',
-      signal: abortController.signal,
-    });
-
-    const contentType = driveRes.headers.get('content-type') || '';
-    if ((driveRes.status !== 416 && !driveRes.ok) || contentType.includes('text/html') || (driveRes.status >= 400 && driveRes.status !== 416)) {
-      if (targetStreamUrl !== reliableSample) {
-        driveRes = await fetch(reliableSample, {
-          headers,
-          redirect: 'follow',
-          signal: abortController.signal,
-        });
-      }
-    }
-
-    const hasContentRange = !!driveRes.headers.get('content-range');
-    const statusToReturn = driveRes.status === 200 && req.headers.range && hasContentRange ? 206 : driveRes.status;
-    res.status(statusToReturn);
-    driveRes.headers.forEach((val, key) => {
-      const lower = key.toLowerCase();
-      if (['content-range', 'content-length', 'content-type', 'accept-ranges'].includes(lower)) {
-        res.setHeader(key, val);
-      }
-    });
-
-    // Persist actual upstream file size if stored size is missing or placeholder 50MB
-    if (video && (!video.size || video.size === 1024 * 1024 * 50)) {
-      const cr = driveRes.headers.get('content-range');
-      const cl = driveRes.headers.get('content-length');
-      let learnedSize = 0;
-      if (cr) {
-        const slashParts = cr.split('/');
-        if (slashParts[1] && !isNaN(parseInt(slashParts[1], 10))) {
-          learnedSize = parseInt(slashParts[1], 10);
-        }
-      } else if (cl && !isNaN(parseInt(cl, 10)) && !req.headers.range) {
-        learnedSize = parseInt(cl, 10);
-      }
-      if (learnedSize > 0) {
-        video.size = learnedSize;
-        video.save().catch(() => {});
-      }
-    }
-
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    if (!driveRes.body) {
-      res.end();
-      return;
-    }
-
-    reader = driveRes.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        if (!res.writableEnded) res.end();
-        break;
-      }
-      if (res.writableEnded || res.destroyed) {
-        reader.cancel().catch(() => {});
-        break;
-      }
-      res.write(Buffer.from(value));
-    }
-  } catch (error: any) {
-    if (error?.name !== 'AbortError') {
-      console.error('Stream Drive video chunk error:', error);
-    }
-    if (!res.headersSent) {
-      res.status(500).end();
-    } else if (!res.writableEnded) {
-      res.end();
-    }
-  }
-};

@@ -74,19 +74,11 @@ export default function WatchPage() {
 
       if (detailsRes.success && streamRes.success) {
         setVideo(detailsRes.video);
-        const sampleStreams = [
-          'https://vjs.zencdn.net/v/oceans.mp4',
-          'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-          'https://raw.githubusercontent.com/bower-media-samples/big-buck-bunny-480p-30s/master/video.mp4',
-        ];
-        const hashNum = (id || 'vid').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-        const fallback = sampleStreams[hashNum % sampleStreams.length];
-
-        const streamUrlCandidate = streamRes.streamUrl || detailsRes.video.streamUrl;
-        const resolvedStream = (streamUrlCandidate && streamUrlCandidate.trim().length > 0 && !streamUrlCandidate.includes('commondatastorage.googleapis.com') && !streamUrlCandidate.includes('media.w3.org'))
-          ? streamUrlCandidate
-          : fallback;
-        setStreamUrl(resolvedStream);
+        const src = streamRes.streamUrl || detailsRes.video.streamUrl;
+        if (!src) throw new Error('This video has no available stream.');
+        setStreamUrl(src);
+      } else {
+        setError('Video unavailable. Check file access and try again.');
       }
     } catch (err: any) {
       console.error('Failed to load video media:', err);
@@ -434,7 +426,7 @@ export default function WatchPage() {
             </div>
 
             {/* Suggested Videos Below Player */}
-            <VideoSuggestions currentVideoId={video._id} />
+            <VideoSuggestions key={video._id} current={video} items={allVideos.map(video => ({ video, source: 'vault' as const }))} />
           </>
         ) : null}
       </main>

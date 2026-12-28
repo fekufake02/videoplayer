@@ -1,4 +1,4 @@
-import { S3Client, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 interface B2AccountConfig {
@@ -14,8 +14,8 @@ function getAccountConfig(account: 'account1' | 'account2' = 'account2'): B2Acco
     const endpoint = process.env.B2_ENDPOINT_1 || process.env.B2_ENDPOINT || 'https://s3.us-east-005.backblazeb2.com';
     const region = process.env.B2_REGION_1 || process.env.B2_REGION || 'us-east-005';
     const bucketName = process.env.B2_BUCKET_NAME_1 || process.env.B2_BUCKET_NAME || 'videoplayerprivate';
-    const accessKeyId = process.env.B2_ACCESS_KEY_ID_1 || process.env.B2_ACCESS_KEY_ID || '0053cfd7aa7a1a50000000001';
-    const secretAccessKey = process.env.B2_SECRET_ACCESS_KEY_1 || process.env.B2_SECRET_ACCESS_KEY || 'K005PvY2c8L9wpe9stpBJmlw7VQXJqA';
+    const accessKeyId = process.env.B2_ACCESS_KEY_ID_1 || process.env.B2_ACCESS_KEY_ID || '';
+    const secretAccessKey = process.env.B2_SECRET_ACCESS_KEY_1 || process.env.B2_SECRET_ACCESS_KEY || '';
 
     if (accessKeyId && secretAccessKey) {
       return { endpoint, region, bucketName, accessKeyId, secretAccessKey };
@@ -26,8 +26,8 @@ function getAccountConfig(account: 'account1' | 'account2' = 'account2'): B2Acco
   const endpoint = process.env.B2_ENDPOINT_2 || process.env.B2_ENDPOINT || 'https://s3.us-east-005.backblazeb2.com';
   const region = process.env.B2_REGION_2 || process.env.B2_REGION || 'us-east-005';
   const bucketName = process.env.B2_BUCKET_NAME_2 || process.env.B2_BUCKET_NAME || 'videoplayer122';
-  const accessKeyId = process.env.B2_ACCESS_KEY_ID_2 || process.env.B2_ACCESS_KEY_ID || '005353c1870b0160000000002';
-  const secretAccessKey = process.env.B2_SECRET_ACCESS_KEY_2 || process.env.B2_SECRET_ACCESS_KEY || 'K005HYWVzEBc9jrsg+yzervtJHBKIEY';
+  const accessKeyId = process.env.B2_ACCESS_KEY_ID_2 || process.env.B2_ACCESS_KEY_ID || '';
+  const secretAccessKey = process.env.B2_SECRET_ACCESS_KEY_2 || process.env.B2_SECRET_ACCESS_KEY || '';
 
   if (accessKeyId && secretAccessKey) {
     return { endpoint, region, bucketName, accessKeyId, secretAccessKey };
@@ -163,3 +163,13 @@ export async function getB2PresignedUrl(
   return null;
 }
 
+
+// Only the signature passes through Next.js. The browser sends the body directly to B2.
+export async function signDirectUpload(key: string, type: string): Promise<string> {
+  const config = getAccountConfig('account2');
+  if (!config) throw new Error('B2 upload account is not configured');
+  const command = new PutObjectCommand({
+    Bucket: config.bucketName, Key: key, ContentType: type,
+  });
+  return getSignedUrl(getS3Client(config), command, { expiresIn: 900 });
+}

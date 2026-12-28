@@ -255,8 +255,11 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         reject(new Error('UPLOAD_ABORTED_BY_USER'));
       };
 
-      const targetUrl = uploadUrl || `/api/upload-receiver?key=${encodeURIComponent(storageKey)}`;
-      xhr.open('PUT', targetUrl, true);
+      const targetUrl = new URL(uploadUrl);
+      if (targetUrl.protocol !== 'https:' || targetUrl.origin === window.location.origin) {
+        throw new Error('Direct storage upload is unavailable. Check your storage configuration.');
+      }
+      xhr.open('PUT', targetUrl.href, true);
       xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
       xhr.send(file);
     });

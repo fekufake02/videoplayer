@@ -1,5 +1,8 @@
 'use client';
 
+import styles from '@/components/Playback.module.css';
+import { recoveryBudget } from '@/lib/playback';
+
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { IVideo } from '../types';
@@ -43,7 +46,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { usePip } from '../context/PipContext';
-import { getCachedContactSheet, generateContactSheet } from '../lib/contactSheetGenerator';
+import { getCachedContactSheet } from '../lib/contactSheetGenerator';
 import { PlayerSettingsMenu, AspectRatioOption, AudioPreset, AbRepeatState } from './PlayerSettingsMenu';
 import {
   createAudioGraph,
@@ -85,49 +88,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const { settings, isPrivacyActive, isLocked, togglePrivacyMode, lockApp } = useAuth();
   const bufferingState = useBufferedSegments(videoRef);
 
-  const resolvedThumbnail =
-    video.thumbnailUrl ||
-    (video.thumbnailKey
-      ? `/api/upload-receiver?key=${encodeURIComponent(video.thumbnailKey)}`
-      : undefined);
-
-  const sampleStreams = [
-    'https://media.w3.org/2010/05/bunny/trailer.mp4',
-    'https://vjs.zencdn.net/v/oceans.mp4',
-    'https://media.w3.org/2010/05/sintel/trailer.mp4',
-    'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-    'https://media.w3.org/2010/05/video/movie_300.mp4',
-  ];
-  const hashNum = (video._id || video.title || 'vid').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  const reliableSample = sampleStreams[hashNum % sampleStreams.length];
-
-  const getReliableSource = (url?: string) => {
-    if (url && url.includes('commondatastorage.googleapis.com')) {
-      return reliableSample;
-    }
-    if (url && url.trim().length > 0 && !url.endsWith('/undefined')) {
-      return url;
-    }
-    if (video.streamUrl && video.streamUrl.trim().length > 0 && !video.streamUrl.includes('commondatastorage.googleapis.com')) {
-      return video.streamUrl;
-    }
-    return reliableSample;
-  };
-
-  const toProxyIfExternal = useCallback((url: string) => {
-    if (!url) return url;
-    if (url.startsWith('/') || url.startsWith('blob:') || url.startsWith('data:')) {
-      return url;
-    }
-    if (
-      url.includes('zencdn.net') ||
-      url.includes('interactive-examples.mdn.mozilla.net') ||
-      url.includes('githubusercontent.com')
-    ) {
-      return url;
-    }
-    return `/api/stream-proxy?url=${encodeURIComponent(url)}`;
-  }, []);
+  const resolvedThumbnail = video.thumbnailUrl;
+  const getReliableSource = (url?: string) =>
+    [url, video.streamUrl].find(value => value && value.trim() && !value.endsWith('/undefined'))
+      || '';
 
   const detectPreferredEngine = useCallback(
     (url: string): 'native' | 'hls' | 'mpegts' => {
@@ -136,7 +100,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       const lowerMime = (video.mimeType || '').toLowerCase();
 
       if (
-        (/\.(m3u8)(\?|$)/.test(lowerUrl) ||
+        (/\.(m3u8)([?#]|$)/.test(lowerUrl) ||
           lowerName.endsWith('.m3u8') ||
           lowerMime.includes('mpegurl')) &&
         Hls &&
@@ -146,7 +110,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
 
       if (
-        (/\.(m2?ts|mts|flv)(\?|$)/.test(lowerUrl) ||
+        (/\.(m2?ts|mts|flv)([?#]|$)/.test(lowerUrl) ||
           /\.(m2?ts|mts|flv)$/.test(lowerName) ||
           lowerMime.includes('mp2t') ||
           lowerMime.includes('x-flv')) &&
@@ -175,8 +139,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const hlsPlayerRef = useRef<any>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const pendingPlayRef = useRef<boolean>(false);
-  const recoveryStageRef = useRef<'none' | 'refreshed' | 'proxy' | 'reloaded' | 'mpegts' | 'exhausted'>('none');
-  const proxyRetryCountRef = useRef<number>(0);
+  const recoveryStageRef = useRef<'none' | 'refreshed' | 'reloaded' | 'mpegts' | 'exhausted'>('none');
   const mpegtsRetryCountRef = useRef<number>(0);
   const healthyPlayStartRef = useRef<number | null>(null);
   const currentTimeRef = useRef<number>(0);
@@ -203,7 +166,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   useEffect(() => {
     destroyStreamEngines();
     recoveryStageRef.current = 'none';
-    proxyRetryCountRef.current = 0;
     mpegtsRetryCountRef.current = 0;
     healthyPlayStartRef.current = null;
     pendingSeekRef.current = null;
@@ -360,14 +322,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     // Never attach createMediaElementSource to a non-CORS external URL or Chrome will mute audio
     if (!hasCorsSafeSource(activeSrc)) {
-      const proxied = toProxyIfExternal(rawStreamUrlRef.current || activeSrc);
-      if (proxied && proxied !== activeSrc) {
-        if (currentTimeRef.current > 0.5) {
-          pendingSeekRef.current = currentTimeRef.current;
-        }
-        pendingPlayRef.current = isPlayingRef.current;
-        setActiveSrc(proxied);
-      }
       return;
     }
 
@@ -387,7 +341,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
       applyDspPreset(audioGraphRef.current, audioPreset);
     }
-  }, [audioPreset, activeSrc, hasCorsSafeSource, toProxyIfExternal]);
+  }, [audioPreset, activeSrc, hasCorsSafeSource]);
 
   // Generate WebVTT synchronized demo subtitles track
   useEffect(() => {
@@ -453,19 +407,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   );
 
   useEffect(() => {
-    if (video._id && !contactSheetUrl && duration > 0 && activeSrc) {
-      const lowerRaw = (rawStreamUrlRef.current || activeSrc).toLowerCase();
-      const lowerName = (video.originalFilename || '').toLowerCase();
-      if (/\.(m3u8|m2?ts|mts|flv)(\?|$)/.test(lowerRaw) || /\.(m3u8|m2?ts|mts|flv)$/.test(lowerName)) {
-        return;
-      }
-      generateContactSheet(toProxyIfExternal(activeSrc), duration, video._id)
-        .then((url) => {
-          if (url) setContactSheetUrl(url);
-        })
-        .catch(() => {});
-    }
-  }, [video._id, duration, activeSrc, contactSheetUrl, video.originalFilename, toProxyIfExternal]);
+    setContactSheetUrl(getCachedContactSheet(video._id) || null);
+  }, [video._id]);
 
   // Zoom & Pan State (1.0x to 4.0x / 100% to 400%)
   const [zoomScale, setZoomScale] = useState(1.0);
@@ -677,7 +620,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       vidEl?.currentTime || 0
     );
     const shouldResume = isPlayingRef.current || pendingPlayRef.current;
-    const wasUsingProxy = activeSrc.startsWith('/api/stream-proxy');
 
     // Tier 1: Refresh B2 presigned stream URL (handles expired signatures or stale URL on long pause/seek)
     if (recoveryStageRef.current === 'none') {
@@ -691,10 +633,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           setIsWaiting(true);
           setHasPlaybackError(false);
 
-          const candidateSrc =
-            wasUsingProxy || audioPreset !== 'normal'
-              ? toProxyIfExternal(refreshed.streamUrl)
-              : refreshed.streamUrl;
+          const candidateSrc = refreshed.streamUrl;
 
           if (candidateSrc && candidateSrc !== activeSrc) {
             setActiveSrc(candidateSrc);
@@ -706,46 +645,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
     }
 
-    // Tier 2: Route external B2 / CDN URL through same-origin HTTP Range proxy
+    // Direct retry: Cleanly reload native video element once to recover from interrupted Range read / seek stall
     if (
-      recoveryStageRef.current === 'refreshed' &&
-      rawStreamUrlRef.current &&
-      !rawStreamUrlRef.current.startsWith('/') &&
-      !rawStreamUrlRef.current.startsWith('blob:')
-    ) {
-      const proxied = toProxyIfExternal(rawStreamUrlRef.current);
-      if (proxied && proxied !== activeSrc) {
-        recoveryStageRef.current = 'proxy';
-        pendingSeekRef.current = resumeAt > 0.5 ? resumeAt : null;
-        pendingPlayRef.current = shouldResume;
-        setIsWaiting(true);
-        setHasPlaybackError(false);
-        setActiveSrc(proxied);
-        return;
-      }
-    }
-
-    // Tier 2.2: Retry active Range proxy connection up to 2 times for transient network/seek decode interruptions
-    if (
-      (wasUsingProxy || activeSrc.startsWith('/api/')) &&
-      (errCode === 2 || errCode === 3) &&
-      proxyRetryCountRef.current < 2 &&
-      engineMode === 'native'
-    ) {
-      proxyRetryCountRef.current += 1;
-      pendingSeekRef.current = resumeAt > 0.5 ? resumeAt : null;
-      pendingPlayRef.current = shouldResume;
-      setIsWaiting(true);
-      setHasPlaybackError(false);
-      setTimeout(() => {
-        setPlaybackNonce((n) => n + 1);
-      }, 250);
-      return;
-    }
-
-    // Tier 2.5: Cleanly reload native video element once to recover from interrupted Range read / seek stall
-    if (
-      (recoveryStageRef.current === 'refreshed' || recoveryStageRef.current === 'proxy') &&
+      (recoveryStageRef.current === 'refreshed') &&
       vidEl &&
       engineMode === 'native'
     ) {
@@ -798,12 +700,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setIsMediaReady(true);
     setPlaybackErrorKind(errCode === 2 || (typeof navigator !== 'undefined' && !navigator.onLine) ? 'network' : 'codec');
     setHasPlaybackError(true);
-  }, [activeSrc, audioPreset, engineMode, toProxyIfExternal, video._id, video.originalFilename, video.mimeType]);
+  }, [activeSrc, audioPreset, engineMode, video._id, video.originalFilename, video.mimeType]);
 
   const handleManualRetry = useCallback(async () => {
     destroyStreamEngines();
     recoveryStageRef.current = 'none';
-    proxyRetryCountRef.current = 0;
     mpegtsRetryCountRef.current = 0;
     healthyPlayStartRef.current = null;
     const resumeAt = Math.max(pendingSeekRef.current ?? 0, currentTimeRef.current || 0);
@@ -846,11 +747,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     destroyStreamEngines();
     let cancelled = false;
-    const baseStreamSource = toProxyIfExternal(rawStreamUrlRef.current || activeSrc);
-    const streamSource =
-      playbackNonce > 0 && baseStreamSource.startsWith('/api/stream-proxy')
-        ? `${baseStreamSource.replace(/&_r=\d+/, '')}&_r=${playbackNonce}`
-        : baseStreamSource;
+    const streamSource = rawStreamUrlRef.current || activeSrc;
 
     const tryResumeMsePlay = (playerInstance?: any) => {
       if (!pendingPlayRef.current || cancelled) return;
@@ -887,8 +784,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
 
     if (engineMode === 'hls' && Hls && Hls.isSupported()) {
+      const canRecover = recoveryBudget();
       const hls = new Hls({
         enableWorker: true,
+        backBufferLength: 45,
         lowLatencyMode: false,
         maxBufferLength: 30,
       });
@@ -909,11 +808,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       });
       hls.on(Hls.Events.ERROR, (_evt: any, data: any) => {
         if (cancelled || !data?.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        const retry = canRecover();
+        if (retry && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           hls.startLoad();
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        } else if (retry && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           hls.recoverMediaError();
-        } else if (mpegtsRetryCountRef.current < 2) {
+        } else if (retry && mpegtsRetryCountRef.current < 2) {
           mpegtsRetryCountRef.current += 1;
           pendingSeekRef.current = currentTimeRef.current > 0.5 ? currentTimeRef.current : pendingSeekRef.current;
           pendingPlayRef.current = isPlayingRef.current || pendingPlayRef.current;
@@ -1043,7 +943,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         destroyStreamEngines();
       };
     }
-  }, [activeSrc, engineMode, playbackNonce, video._id, video.mimeType, video.size, video.originalFilename, destroyStreamEngines, toProxyIfExternal]);
+  }, [activeSrc, engineMode, playbackNonce, video._id, video.mimeType, video.size, video.originalFilename, destroyStreamEngines]);
 
   const handleVideoError = useCallback(
     (e?: any) => {
@@ -1513,7 +1413,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         healthyPlayStartRef.current = Date.now();
       } else if (Date.now() - healthyPlayStartRef.current > 1500) {
         recoveryStageRef.current = 'none';
-        proxyRetryCountRef.current = 0;
         mpegtsRetryCountRef.current = 0;
       }
     } else {
@@ -1539,6 +1438,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Keyboard Shortcuts Handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('button, a, select, [role=slider]'))) return;
       const target = e.target as HTMLElement;
       if (
         target.tagName === 'INPUT' ||
@@ -1763,10 +1663,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         }}
       >
       {(() => {
-        const effectiveNativeSrc =
-          playbackNonce > 0 && engineMode === 'native' && activeSrc.startsWith('/api/stream-proxy')
-            ? `${activeSrc.replace(/&_r=\d+/, '')}&_r=${playbackNonce}`
-            : activeSrc;
+        const effectiveNativeSrc = activeSrc;
         return (
           <video
             ref={videoRef}
@@ -1793,7 +1690,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             onPlaying={() => {
               pendingPlayRef.current = false;
               recoveryStageRef.current = 'none';
-              proxyRetryCountRef.current = 0;
               mpegtsRetryCountRef.current = 0;
               handleMediaReady();
               setIsWaiting(false);
@@ -2068,7 +1964,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       {/* Controls Overlay (Visible during load & paused, auto-fades out during playback) */}
       <div
-        className={`absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-black/75 transition-opacity duration-200 flex flex-col justify-between p-2 sm:p-4 z-20 pointer-events-none ${
+        className={`${styles.visibleOnFocus} absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-black/75 transition-opacity duration-200 flex flex-col justify-between p-2 sm:p-4 z-20 pointer-events-none ${
           showControls || !isPlaying || !isMediaReady ? 'opacity-100' : 'opacity-0'
         }`}
       >
@@ -2154,7 +2050,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
         {/* Bottom Timeline & Clean Compact Controls Bar */}
         <div
-          className="space-y-1 sm:space-y-2 pointer-events-auto bg-zinc-950/85 sm:bg-zinc-950/70 p-1.5 sm:p-2.5 rounded-lg sm:rounded-xl backdrop-blur-md border border-white/5 shadow-2xl"
+          className={`${styles.panel} pointer-events-auto bg-zinc-950/85 p-1.5 sm:p-2.5 rounded-xl border border-white/10 shadow-xl`}
           onClick={(e) => e.stopPropagation()}
         >
           {/* Dynamic duration computation for MPEG-TS / non-standard streams */}
@@ -2187,7 +2083,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     onSeek={handleDirectSeek}
                     maxBufferAhead={120}
                     contactSheetUrl={contactSheetUrl}
-                    videoSrc={activeSrc.startsWith('/api/stream-proxy') && playbackNonce > 0 ? `${activeSrc.replace(/&_r=\d+/, '')}&_r=${playbackNonce}` : activeSrc}
+                    videoSrc={activeSrc}
                     thumbnailUrl={video.thumbnailUrl}
                     chapters={chapters}
                     bookmarks={bookmarks}
@@ -2213,12 +2109,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           })()}
 
           {/* Action Buttons Row */}
-          <div className="flex items-center justify-between gap-1 sm:gap-3">
+          <div className={styles.row}>
             {/* Left Controls */}
             <div className="flex items-center gap-0.5 sm:gap-1.5">
               {onNavigatePrev && (
                 <button
-                  onClick={onNavigatePrev}
+                  data-navigation="" onClick={onNavigatePrev}
                   className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
                   title="Previous Video (Shift+P)"
                 >
@@ -2240,7 +2136,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
               {onNavigateNext && (
                 <button
-                  onClick={onNavigateNext}
+                  data-navigation="" onClick={onNavigateNext}
                   className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
                   title="Next Video (Shift+N)"
                 >
@@ -2249,7 +2145,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               )}
 
               <button
-                onClick={() => skip(-10)}
+                data-jump="" onClick={() => skip(-10)}
                 title="Rewind 10s (Left Arrow)"
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
               >
@@ -2257,7 +2153,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               </button>
 
               <button
-                onClick={() => skip(10)}
+                data-jump="" onClick={() => skip(10)}
                 title="Forward 10s (Right Arrow)"
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
               >
@@ -2278,7 +2174,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   )}
                 </button>
                 <input
-                  type="range"
+                  type="range" aria-label="Volume"
                   min={0}
                   max={1}
                   step={0.05}
@@ -2291,7 +2187,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
               {/* Quick Bookmark Button */}
               <button
-                onClick={handleAddBookmark}
+                data-extra="" onClick={handleAddBookmark}
                 title="Bookmark current timestamp (B)"
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg hidden sm:flex items-center justify-center text-slate-300 hover:text-amber-400 hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
               >
@@ -2300,7 +2196,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             </div>
 
             {/* Active Status Badges: Sleep Timer & A-B Loop */}
-            <div className="hidden md:flex items-center gap-2">
+            <div data-status="" className="hidden md:flex items-center gap-2">
               {sleepTimerRemainingSec !== null && (
                 <div
                   title="Click to cancel Sleep Timer"
@@ -2334,7 +2230,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             {/* Right Controls */}
             <div className="flex items-center gap-1 sm:gap-2 relative">
               {/* Zoom Buttons (+ / - / Reset) */}
-              <div className="flex items-center bg-zinc-900/90 border border-zinc-700/70 rounded-md sm:rounded-lg px-1 py-0.5 text-[10px] sm:text-xs text-zinc-300">
+              <div data-zoom="" className="flex items-center bg-zinc-900/90 border border-zinc-700/70 rounded-md sm:rounded-lg px-1 py-0.5 text-[10px] sm:text-xs text-zinc-300">
                 <button
                   onClick={() => setClampedZoom(zoomScale - 0.25)}
                   disabled={zoomScale <= 1.0}
@@ -2358,7 +2254,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
               {/* Picture-in-Picture */}
               <button
-                onClick={togglePictureInPicture}
+                data-extra="" onClick={togglePictureInPicture}
                 title="Picture in Picture"
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-md sm:rounded-lg hidden sm:flex items-center justify-center text-zinc-300 hover:text-white hover:bg-zinc-800/60 active:scale-95 cursor-pointer"
               >

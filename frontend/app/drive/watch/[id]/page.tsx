@@ -1,5 +1,8 @@
 'use client';
 
+import styles from '@/components/Playback.module.css';
+import { recoveryBudget, driveDownloadUrl } from '@/lib/playback';
+
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -40,16 +43,15 @@ import {
   Layers,
   Settings as SettingsIcon,
   Upload,
-  Sparkles,
   RefreshCw,
 } from 'lucide-react';
 import { useBufferedSegments } from '../../../../hooks/useBufferedSegments';
 import { BufferingIndicator } from '../../../../components/BufferingIndicator';
 import { usePip } from '../../../../context/PipContext';
-import { getCachedContactSheet, generateContactSheet } from '../../../../lib/contactSheetGenerator';
+import { getCachedContactSheet } from '../../../../lib/contactSheetGenerator';
 import { PlayerSettingsMenu, AspectRatioOption, AudioPreset } from '../../../../components/PlayerSettingsMenu';
 import { updateSingleDriveVideoInCache } from '../../../../lib/driveState';
-import { SharedVideoCard } from '../../../../components/SharedVideoCard';
+import { VideoSuggestions } from '@/components/VideoSuggestions';
 import { IVideo } from '../../../../types';
 import {
   saveDrivePlaybackProgress,
@@ -68,7 +70,7 @@ export default function DriveWatchPage() {
 
   const [video, setVideo] = useState<IDriveVideo | null>(null);
   const [allVideos, setAllVideos] = useState<IDriveVideo[]>([]);
-  const [suggestedVideos, setSuggestedVideos] = useState<Array<{ video: any; source: 'drive' | 'vault' }>>([]);
+  const [suggestedVideos, setSuggestedVideos] = useState<Array<{ video: IDriveVideo | IVideo; source: 'drive' | 'vault' }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -98,6 +100,7 @@ export default function DriveWatchPage() {
   const [nativeError, setNativeError] = useState<string>('');
   const [engineMode, setEngineMode] = useState<'native' | 'hls' | 'mpegts'>('native');
   const [streamNonce, setStreamNonce] = useState<number>(0);
+  const [allowedPreview, setAllowedPreview] = useState('');
   const [embedLoaded, setEmbedLoaded] = useState<boolean>(false);
   const [embedKey, setEmbedKey] = useState<number>(0);
 
@@ -132,26 +135,7 @@ export default function DriveWatchPage() {
   const { bufferedRanges, percentBuffered } = useBufferedSegments(videoRef as any);
   const { startFloatingPip } = usePip();
 
-  // Compute safe streaming source for Drive (avoids slow drive.google.com/uc redirects)
-  const streamSrc = useMemo(() => {
-    if (!video) return '';
-    const isDirectCdn =
-      video.driveStreamUrl &&
-      !video.driveStreamUrl.includes('drive.google.com') &&
-      !video.driveStreamUrl.includes('commondatastorage.googleapis.com') &&
-      !video.driveStreamUrl.includes('media.w3.org');
-    return isDirectCdn
-      ? video.driveStreamUrl!
-      : `/api/drive/videos/${video.driveFileId}/chunk-stream`;
-  }, [video]);
-
-  const toSafeEngineUrl = useCallback((url: string) => {
-    if (!url) return url;
-    if (url.startsWith('/') || url.startsWith('blob:') || url.startsWith('data:')) {
-      return url;
-    }
-    return `/api/stream-proxy?url=${encodeURIComponent(url)}`;
-  }, []);
+  const streamSrc = useMemo(() => video ? driveDownloadUrl(video) : '', [video]);
 
   const detectDriveEngine = useCallback(
     (url: string): 'native' | 'hls' | 'mpegts' => {
@@ -160,7 +144,7 @@ export default function DriveWatchPage() {
       const lowerMime = (video?.mimeType || '').toLowerCase();
 
       if (
-        (/\.(m3u8)(\?|$)/.test(lowerUrl) ||
+        (/\.(m3u8)([?#]|$)/.test(lowerUrl) ||
           lowerName.endsWith('.m3u8') ||
           lowerMime.includes('mpegurl')) &&
         Hls &&
@@ -170,7 +154,7 @@ export default function DriveWatchPage() {
       }
 
       if (
-        (/\.(m2?ts|mts|flv)(\?|$)/.test(lowerUrl) ||
+        (/\.(m2?ts|mts|flv)([?#]|$)/.test(lowerUrl) ||
           /\.(m2?ts|mts|flv)$/.test(lowerName) ||
           lowerMime.includes('mp2t') ||
           lowerMime.includes('x-flv')) &&
@@ -249,17 +233,6 @@ export default function DriveWatchPage() {
     }
   }, [video, id, streamSrc, detectDriveEngine]);
 
-  useEffect(() => {
-    if (id && !contactSheetUrl && duration > 0 && streamSrc) {
-      const lowerName = (video?.originalFilename || '').toLowerCase();
-      if (/\.(m3u8|ts|m2ts|mts|flv)$/.test(lowerName)) return;
-      generateContactSheet(streamSrc, duration, id)
-        .then((url) => {
-          if (url) setContactSheetUrl(url);
-        })
-        .catch(() => {});
-    }
-  }, [id, duration, streamSrc, contactSheetUrl, video?.originalFilename]);
 
   // Exit fullscreen and pause video whenever Privacy Mode or Panic Lock is activated
   useEffect(() => {
@@ -286,11 +259,7 @@ export default function DriveWatchPage() {
 
     destroyStreamEngines();
     let cancelled = false;
-    const baseSafeUrl = toSafeEngineUrl(streamSrc);
-    const safeUrl =
-      streamNonce > 0 && baseSafeUrl.startsWith('/')
-        ? `${baseSafeUrl}${baseSafeUrl.includes('?') ? '&' : '?'}r=${streamNonce}`
-        : baseSafeUrl;
+    const safeUrl = streamSrc;
 
     const tryResumeMsePlay = (playerInstance?: any) => {
       if (!pendingPlayAfterLoadRef.current || cancelled) return;
@@ -327,9 +296,10 @@ export default function DriveWatchPage() {
     };
 
     if (engineMode === 'hls' && Hls && Hls.isSupported()) {
+      const canRecover = recoveryBudget();
       const hls = new Hls({
         enableWorker: true,
-        backBufferLength: 90,
+        backBufferLength: 45,
         maxBufferLength: 30,
       });
       hls.loadSource(safeUrl);
@@ -348,13 +318,15 @@ export default function DriveWatchPage() {
       });
       hls.on(Hls.Events.ERROR, (_evt: any, data: any) => {
         if (cancelled || !data?.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        const retry = canRecover();
+        if (retry && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           hls.startLoad();
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        } else if (retry && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           hls.recoverMediaError();
         } else if (playbackPreference === 'auto') {
           handleSwitchPlayer('embed', 'Switched to Google Drive Preview player');
         } else {
+          setIsBuffering(false);
           setNativeError('Stream playback error. Try reloading or switching to Google Drive Preview.');
         }
       });
@@ -440,7 +412,7 @@ export default function DriveWatchPage() {
       destroyStreamEngines();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePlayer, engineMode, streamSrc, streamNonce, destroyStreamEngines, toSafeEngineUrl]);
+  }, [activePlayer, engineMode, streamSrc, streamNonce, destroyStreamEngines]);
 
   // Sleep timer handler
   useEffect(() => {
@@ -507,7 +479,7 @@ export default function DriveWatchPage() {
     };
   }, [showControls, isPlaying]);
 
-  // Load video details and 8 blended suggestions from Drive + B2 Vault
+  // Load video details and suggestions from Drive + B2 Vault
   const loadData = useCallback(async () => {
     if (!id) return;
     setLoading(true);
@@ -536,21 +508,10 @@ export default function DriveWatchPage() {
         setAllVideos(listRes.videos);
       }
 
-      // Generate 8 random suggested videos from both Google Drive and B2 Vault
-      const drivePool: Array<{ video: any; source: 'drive' | 'vault' }> = (listRes?.videos || [])
-        .filter((v: IDriveVideo) => v._id !== id && v.driveFileId !== id)
-        .map((v: IDriveVideo) => ({ video: v, source: 'drive' as const }));
-
-      const vaultPool: Array<{ video: any; source: 'drive' | 'vault' }> = (vaultListRes?.videos || [])
-        .map((v: IVideo) => ({ video: v, source: 'vault' as const }));
-
-      const combinedPool = [...drivePool, ...vaultPool];
-      // Randomly shuffle combined items
-      for (let i = combinedPool.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [combinedPool[i], combinedPool[j]] = [combinedPool[j], combinedPool[i]];
-      }
-      setSuggestedVideos(combinedPool.slice(0, 8));
+      setSuggestedVideos([
+        ...(listRes?.videos || []).map((video: IDriveVideo) => ({ video, source: 'drive' as const })),
+        ...(vaultListRes?.videos || []).map((video: IVideo) => ({ video, source: 'vault' as const })),
+      ]);
     } catch (err: any) {
       console.error('Failed to load drive video:', err);
       setError(err?.message || 'Failed to load video.');
@@ -963,6 +924,7 @@ export default function DriveWatchPage() {
   // Keyboard navigation shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('button, a, select, [role=slider]'))) return;
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
       const h = keyHandlersRef.current;
       if (h.activePlayer !== 'native') return;
@@ -1036,13 +998,13 @@ export default function DriveWatchPage() {
           : thumbnailTimestamp || currentTime || 5;
 
       // In Google Drive preview/embed mode or when native video element is not ready,
-      // instantiate an offscreen video element using chunk-stream to seek and snap
+      // instantiate an offscreen video element using the direct URL to seek and snap
       if (!vidEl || activePlayer === 'embed') {
         offscreenVideo = document.createElement('video');
         offscreenVideo.crossOrigin = 'anonymous';
         offscreenVideo.muted = true;
         offscreenVideo.preload = 'auto';
-        offscreenVideo.src = `/api/drive/videos/${video.driveFileId}/chunk-stream`;
+        offscreenVideo.src = driveDownloadUrl(video);
 
         await new Promise<void>((resolve) => {
           const timeout = setTimeout(resolve, 8000);
@@ -1192,7 +1154,9 @@ export default function DriveWatchPage() {
     setIsDownloading(true);
     try {
       const a = document.createElement('a');
-      a.href = `/api/drive/videos/${video.driveFileId}/chunk-stream`;
+      a.href = driveDownloadUrl(video);
+      a.rel = 'noopener noreferrer';
+      a.target = '_blank';
       a.download = video.originalFilename || 'video.mp4';
       document.body.appendChild(a);
       a.click();
@@ -1250,10 +1214,7 @@ export default function DriveWatchPage() {
   }
 
   const embedSrc = `https://drive.google.com/file/d/${video.driveFileId}/preview`;
-  const effectiveNativeSrc =
-    streamNonce > 0 && engineMode === 'native' && streamSrc
-      ? `${streamSrc}${streamSrc.includes('?') ? '&' : '?'}r=${streamNonce}`
-      : streamSrc;
+  const effectiveNativeSrc = streamSrc;
   const siblingVideos = allVideos.filter((v) => v._id !== video._id).slice(0, 4);
   const nextVideo = getNextVideoInQueue(video._id, allVideos);
   const prevVideo = getPrevVideoInQueue(video._id, allVideos);
@@ -1349,6 +1310,12 @@ export default function DriveWatchPage() {
         {activePlayer === 'embed' ? (
           /* Google Drive Embedded Preview Player */
           <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.07] shadow-2xl group">
+            {allowedPreview !== embedSrc ? (
+              <div className={styles.gate}>
+                <p>Google will receive your IP address when the preview loads.</p>
+                <button type="button" onClick={() => setAllowedPreview(embedSrc)}>Load Google Drive preview</button>
+              </div>
+            ) : <>
             {!embedLoaded && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#090A0F]/90 gap-3 pointer-events-none">
                 <div className="w-10 h-10 border-2 border-white/20 border-t-indigo-400 rounded-full animate-spin" />
@@ -1360,12 +1327,14 @@ export default function DriveWatchPage() {
             <iframe
               key={`${video.driveFileId}-${embedKey}`}
               src={embedSrc}
+              referrerPolicy="no-referrer"
               onLoad={() => setEmbedLoaded(true)}
               className="w-full h-full border-0"
               allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
               allowFullScreen
               title={video.title}
             />
+            </>}
             {/* Compact quick-switch & reload bar */}
             <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
               <button
@@ -1396,12 +1365,14 @@ export default function DriveWatchPage() {
           <div
             ref={containerRef}
             onMouseMove={resetControlsTimeout}
+            onTouchStart={resetControlsTimeout}
             className={`relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.07] shadow-2xl flex flex-col justify-end group select-none ${
               aspectRatio === 'fill' ? 'object-cover' : 'object-contain'
             }`}
           >
             <video
               ref={videoRef}
+              key={streamNonce}
               src={engineMode === 'native' ? effectiveNativeSrc : undefined}
               poster={video.thumbnailUrl}
               preload="auto"
@@ -1513,7 +1484,7 @@ export default function DriveWatchPage() {
 
             {/* Player Controls Bar */}
             <div
-              className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4 space-y-2 z-40 transition-opacity duration-200 ${
+              className={`${styles.panel} absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4 space-y-2 z-40 transition-opacity duration-200 ${
                 showControls || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -1531,7 +1502,7 @@ export default function DriveWatchPage() {
               />
 
               {/* Control Buttons Row */}
-              <div className="flex items-center justify-between text-white text-xs">
+              <div className={styles.row}>
                 <div className="flex items-center gap-2 sm:gap-3">
                   <button
                     onClick={togglePlay}
@@ -1542,7 +1513,7 @@ export default function DriveWatchPage() {
                   </button>
 
                   <button
-                    onClick={() => handleSkipBy(-skipInterval)}
+                    data-jump="" onClick={() => handleSkipBy(-skipInterval)}
                     title={`Rewind ${skipInterval}s`}
                     className="p-1 text-slate-300 hover:text-white transition-colors cursor-pointer"
                   >
@@ -1550,7 +1521,7 @@ export default function DriveWatchPage() {
                   </button>
 
                   <button
-                    onClick={() => handleSkipBy(skipInterval)}
+                    data-jump="" onClick={() => handleSkipBy(skipInterval)}
                     title={`Forward ${skipInterval}s`}
                     className="p-1 text-slate-300 hover:text-white transition-colors cursor-pointer"
                   >
@@ -1563,7 +1534,7 @@ export default function DriveWatchPage() {
                       {isMuted || volume === 0 ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
                     </button>
                     <input
-                      type="range"
+                      type="range" aria-label="Volume"
                       min="0"
                       max="1"
                       step="0.05"
@@ -1574,7 +1545,7 @@ export default function DriveWatchPage() {
                   </div>
 
                   {/* Time Display */}
-                  <div className="font-mono text-[11px] sm:text-xs text-slate-300 tabular-nums">
+                  <div data-time="" className="font-mono text-[11px] sm:text-xs text-slate-300 tabular-nums">
                     <span>{formatTime(currentTime)}</span>
                     <span className="text-zinc-600 mx-1">/</span>
                     <span>{formatTime(duration)}</span>
@@ -1585,7 +1556,7 @@ export default function DriveWatchPage() {
                 <div className="flex items-center gap-2 relative">
                   {/* Picture-in-Picture */}
                   <button
-                    onClick={togglePictureInPicture}
+                    data-extra="" onClick={togglePictureInPicture}
                     className="p-1.5 text-slate-300 hover:text-indigo-400 transition-colors cursor-pointer"
                     title="Picture in Picture"
                   >
@@ -1754,28 +1725,7 @@ export default function DriveWatchPage() {
         </div>
 
         {/* Up Next / 8 Random Suggested Videos Shelf (Drive + Vault) */}
-        {suggestedVideos.length > 0 && (
-          <section className="space-y-3 pt-2">
-            <h3 className="text-sm font-semibold text-white tracking-tight flex items-center justify-between">
-              <span className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-400" />
-                <span>Recommended Videos</span>
-              </span>
-              <span className="text-[11px] font-mono text-slate-500">
-                8 suggestions from Drive & Vault
-              </span>
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {suggestedVideos.map((item) => (
-                <SharedVideoCard
-                  key={`${item.source}-${item.video._id}`}
-                  video={item.video}
-                  sourceType={item.source}
-                />
-              ))}
-            </div>
-          </section>
-        )}
+        <VideoSuggestions key={video._id} current={video} items={suggestedVideos} />
       </main>
     </div>
   );

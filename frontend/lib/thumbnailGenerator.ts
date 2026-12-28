@@ -401,8 +401,7 @@ export async function generateAndUploadThumbnail(
       throw new Error('Failed to get presigned upload URL for thumbnail');
     }
 
-    // Direct PUT upload to storage with backend proxy fallback
-    try {
+
       const uploadResponse = await fetch(uploadRes.uploadUrl, {
         method: 'PUT',
         headers: {
@@ -414,20 +413,7 @@ export async function generateAndUploadThumbnail(
       if (!uploadResponse.ok) {
         throw new Error(`B2 thumbnail upload status ${uploadResponse.status}`);
       }
-    } catch (err) {
-      console.warn('Direct thumbnail upload failed, falling back to backend proxy upload:', err);
-      const backendBase = process.env.NEXT_PUBLIC_BACKEND_URL ? `${process.env.NEXT_PUBLIC_BACKEND_URL}/api` : '/api';
-      const token = typeof window !== 'undefined' ? localStorage.getItem('metime_auth_token') : null;
-      const headers: Record<string, string> = { 'Content-Type': 'image/webp' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const targetAccount = (uploadRes as any).storageAccount || 'account2';
 
-      await fetch(`${backendBase}/videos/upload/proxy?key=${encodeURIComponent(uploadRes.storageKey)}&storageAccount=${targetAccount}`, {
-        method: 'PUT',
-        headers,
-        body: blob,
-      });
-    }
 
     return {
       thumbnailKey: uploadRes.storageKey,
@@ -612,25 +598,14 @@ export async function generateAndUploadDriveThumbnail(
       throw new Error('Could not get B2 upload URL');
     }
 
-    // Direct PUT to B2 with proxy fallback
-    try {
+
       const uploadResp = await fetch(initRes.uploadUrl, {
         method: 'PUT',
         headers: { 'Content-Type': 'image/webp' },
         body: blob,
       });
       if (!uploadResp.ok) throw new Error(`B2 response ${uploadResp.status}`);
-    } catch (err) {
-      const backendBase = process.env.NEXT_PUBLIC_BACKEND_URL ? `${process.env.NEXT_PUBLIC_BACKEND_URL}/api` : '/api';
-      const token = typeof window !== 'undefined' ? localStorage.getItem('metime_auth_token') : null;
-      const headers: Record<string, string> = { 'Content-Type': 'image/webp' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      await fetch(`${backendBase}/videos/upload/proxy?key=${encodeURIComponent(initRes.storageKey)}&storageAccount=account2`, {
-        method: 'PUT',
-        headers,
-        body: blob,
-      });
-    }
+
 
     // Attach to DriveVideo
     const attachRes = await api.attachDriveThumbnail(driveFileId, {
@@ -651,7 +626,7 @@ export async function generateAndUploadDriveThumbnail(
 }
 
 /**
- * Extract a real decoded frame canvas using same-origin Range proxy when external,
+ * Extract a frame directly from media that allows browser capture.
  * returning null if the browser cannot decode the stream (never returns synthetic fallback).
  */
 export async function extractRealVideoFrameCanvas(
@@ -660,10 +635,7 @@ export async function extractRealVideoFrameCanvas(
 ): Promise<HTMLCanvasElement | null> {
   if (typeof document === 'undefined' || !videoUrl) return null;
 
-  const effectiveUrl =
-    videoUrl.startsWith('http://') || videoUrl.startsWith('https://')
-      ? `/api/stream-proxy?url=${encodeURIComponent(videoUrl)}`
-      : videoUrl;
+  const effectiveUrl = videoUrl;
 
   return new Promise((resolve) => {
     const video = document.createElement('video');

@@ -108,9 +108,7 @@ async function getSuggestionsFromDatabase(currentVideoId?: string): Promise<IDbV
                 } catch {}
               }
 
-              if (!thumbUrl) {
-                thumbUrl = doc.thumbnailKey ? `/api/upload-receiver?key=${encodeURIComponent(doc.thumbnailKey)}` : undefined;
-              }
+
 
               return {
                 _id: id,
@@ -121,7 +119,7 @@ async function getSuggestionsFromDatabase(currentVideoId?: string): Promise<IDbV
                 thumbnailKey: doc.thumbnailKey,
                 thumbnailUrl: thumbUrl,
                 blurhash: doc.blurhash,
-                streamUrl: doc.streamUrl || `/api/videos/${id}/raw`,
+                streamUrl: doc.streamUrl || '',
                 mimeType: doc.mimeType || 'video/mp4',
                 size: doc.size || 0,
                 duration: doc.duration || 0,

@@ -1,5 +1,8 @@
 'use client';
 
+import styles from '@/components/Playback.module.css';
+import { recoveryBudget, seekTarget, officialFrame } from '@/lib/playback';
+
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -8,7 +11,7 @@ import { useAuth } from '../../../../context/AuthContext';
 import { api } from '../../../../lib/api';
 import { IEmbedVideo } from '../../../../types';
 import { Navbar } from '../../../../components/Navbar';
-import { EmbedVideoCard } from '../../../../components/EmbedVideoCard';
+import { VideoSuggestions } from '@/components/VideoSuggestions';
 import {
   getEmbedVideosCache,
   updateSingleEmbedInCache,
@@ -44,7 +47,7 @@ import {
   AlertCircle,
   Globe,
   Layers,
-  ShieldCheck,
+
   Download,
   X,
   PictureInPicture2,
@@ -77,18 +80,6 @@ function isSamePageUrl(a?: string, b?: string): boolean {
   }
 }
 
-function isOfficialTrustedIframe(urlStr?: string): boolean {
-  if (!urlStr) return false;
-  try {
-    const h = new URL(urlStr).hostname.toLowerCase();
-    return /youtube\.com|youtu\.be|player\.vimeo\.com|vimeo\.com|dailymotion\.com|streamable\.com|loom\.com|drive\.google\.com|player\.twitch\.tv|tiktok\.com/i.test(h);
-  } catch {
-    return false;
-  }
-}
-
-type PreviewStrategy = 'direct' | 'proxy-embed' | 'proxy-source' | 'proxy-noref';
-
 export default function EmbedWatchPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -104,38 +95,26 @@ export default function EmbedWatchPage() {
 
   // Player modes
   const [activeMode, setActiveMode] = useState<'preview' | 'embed'>('preview');
-  const [embedSubMode, setEmbedSubMode] = useState<'direct' | 'proxy'>('direct');
-  const [embedFrameReason, setEmbedFrameReason] = useState<string>('');
+
   const [embedLoaded, setEmbedLoaded] = useState(false);
   const [embedKey, setEmbedKey] = useState(0);
-  const [discoveredStreamUrl, setDiscoveredStreamUrl] = useState<string>('');
-
-  // Bridge state from proxied embed player
-  const [embedVideoState, setEmbedVideoState] = useState<{
-    hasVideo: boolean;
-    paused: boolean;
-    muted: boolean;
-    currentTime: number;
-    duration: number;
-  }>({ hasVideo: false, paused: true, muted: false, currentTime: 0, duration: 0 });
 
   // Direct preview player state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const embedContainerRef = useRef<HTMLDivElement | null>(null);
-  const embedIframeRef = useRef<HTMLIFrameElement | null>(null);
+
   const hlsRef = useRef<Hls | null>(null);
   const thumbnailFileInputRef = useRef<HTMLInputElement | null>(null);
   const playRecordedRef = useRef<string | null>(null);
   const retriedRefreshForIdRef = useRef<string | null>(null);
-  const persistedDiscoveredRef = useRef<string | null>(null);
+  const [allowedFrame, setAllowedFrame] = useState('');
   const downloadAbortRef = useRef<AbortController | null>(null);
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seekBarRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef<boolean>(false);
 
-  const [previewStrategyIndex, setPreviewStrategyIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -199,11 +178,10 @@ export default function EmbedWatchPage() {
       }
       setEmbed(found);
       updateSingleEmbedInCache(found);
-      setPreviewStrategyIndex(0);
+
       setPreviewError('');
-      setDiscoveredStreamUrl('');
+
       setDownloadCorsFallbackUrl(null);
-      setEmbedVideoState({ hasVideo: false, paused: true, muted: false, currentTime: 0, duration: 0 });
 
       const foundHasDirect = Boolean(found.directMediaUrl);
       const foundHasEmbed = Boolean(found.embedUrl && !isSamePageUrl(found.embedUrl, found.sourceUrl));
@@ -219,11 +197,7 @@ export default function EmbedWatchPage() {
 
       if (listRes?.embeds) {
         const others = listRes.embeds.filter((v) => v._id !== found._id);
-        for (let i = others.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [others[i], others[j]] = [others[j], others[i]];
-        }
-        setRecommendations(others.slice(0, 8));
+        setRecommendations(others);
       }
 
       if (playRecordedRef.current !== found._id) {
@@ -247,40 +221,19 @@ export default function EmbedWatchPage() {
     }
   }, [isAuthenticated, loadEmbed]);
 
-  const effectiveDirectStream = discoveredStreamUrl || embed?.directMediaUrl || '';
+  const effectiveDirectStream = embed?.directMediaUrl || '';
   const hasSeparateEmbedUrl = Boolean(embed?.embedUrl && !isSamePageUrl(embed?.embedUrl, embed?.sourceUrl));
-  const embedTargetUrl = hasSeparateEmbedUrl ? embed!.embedUrl! : embed?.sourceUrl || '';
+  const embedTargetUrl = embed?.embedUrl && (hasSeparateEmbedUrl || officialFrame(embed.embedUrl))
+    ? embed.embedUrl : embed?.sourceUrl || '';
 
-  // Compute strategy chain for Direct Preview fallback
-  const strategyList: PreviewStrategy[] = React.useMemo(() => {
-    if (!effectiveDirectStream) return [];
-    const looksHotlinkedOrHls = /\/get_file\/|\/hls\/|\.m3u8(\?|$)|token=|md5=|expires=/i.test(
-      effectiveDirectStream
-    );
-    const list: PreviewStrategy[] = [];
-    if (!looksHotlinkedOrHls) {
-      list.push('direct');
-    }
-    if (embed?.embedUrl && !isSamePageUrl(embed.embedUrl, embed.sourceUrl)) {
-      list.push('proxy-embed');
-    }
-    list.push('proxy-source');
-    list.push('proxy-noref');
-    if (looksHotlinkedOrHls) {
-      list.push('direct');
-    }
-    return list;
-  }, [effectiveDirectStream, embed?.embedUrl, embed?.sourceUrl]);
-
-  const currentStrategy = strategyList[previewStrategyIndex] || null;
+  const frameKey = JSON.stringify([id, embedTargetUrl]);
+  const frameAllowed = allowedFrame === frameKey;
+  const frameHost = (() => {
+    try { return new URL(embedTargetUrl).hostname; }
+    catch { return 'the external provider'; }
+  })();
 
   const advancePreviewStrategy = useCallback(async () => {
-    if (previewStrategyIndex + 1 < strategyList.length) {
-      setPreviewStrategyIndex((idx) => idx + 1);
-      return;
-    }
-
-    // All URL proxy strategies failed — try re-scraping fresh stream URLs once if we haven't yet
     if (embed && retriedRefreshForIdRef.current !== embed._id) {
       retriedRefreshForIdRef.current = embed._id;
       try {
@@ -292,7 +245,7 @@ export default function EmbedWatchPage() {
             refreshed.embed.directMediaUrl &&
             refreshed.embed.directMediaUrl !== effectiveDirectStream
           ) {
-            setPreviewStrategyIndex(0);
+
             setPreviewError('');
             return;
           }
@@ -306,79 +259,9 @@ export default function EmbedWatchPage() {
     setPreviewError(
       'Direct stream could not be loaded directly (expired token or strict CDN protection). Switch to Embed Mode to play seamlessly inside the app.'
     );
-  }, [previewStrategyIndex, strategyList.length, embed, effectiveDirectStream]);
+  }, [embed, effectiveDirectStream]);
 
-  // Pre-check whether embedTargetUrl permits iframe framing when entering Embed Mode
-  useEffect(() => {
-    if (activeMode !== 'embed' || !embedTargetUrl) return;
-    let cancelled = false;
-    setEmbedLoaded(false);
-    setEmbedFrameReason('');
-
-    if (isOfficialTrustedIframe(embedTargetUrl)) {
-      setEmbedSubMode('direct');
-      return;
-    }
-
-    // Check server-side whether X-Frame-Options or CSP blocks direct iframe
-    fetch(`/api/embed-check?url=${encodeURIComponent(embedTargetUrl)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled) return;
-        if (data && data.frameable === false) {
-          setEmbedSubMode('proxy');
-          setEmbedFrameReason(data.reason || 'X-Frame-Options');
-        } else {
-          setEmbedSubMode('direct');
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setEmbedSubMode('direct');
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeMode, embedTargetUrl]);
-
-  // Listen to bridge messages from our in-app Safe Proxy Embed iframe
-  useEffect(() => {
-    const onMessage = (ev: MessageEvent) => {
-      const data = ev.data;
-      if (!data || typeof data !== 'object') return;
-
-      if (data.type === 'VAULT_EMBED_MEDIA_DISCOVERED' && typeof data.url === 'string') {
-        const mediaUrl = data.url.trim();
-        if (!mediaUrl || mediaUrl === discoveredStreamUrl) return;
-        setDiscoveredStreamUrl(mediaUrl);
-
-        // Persist newly discovered stream URL if missing so Direct Preview & Download work next time too
-        if (embed && !embed.directMediaUrl && persistedDiscoveredRef.current !== mediaUrl) {
-          persistedDiscoveredRef.current = mediaUrl;
-          api
-            .updateEmbedMetadata(embed._id, { directMediaUrl: mediaUrl })
-            .then((res) => {
-              if (res?.embed) {
-                setEmbed(res.embed);
-                updateSingleEmbedInCache(res.embed);
-              }
-            })
-            .catch(() => {});
-        }
-      } else if (data.type === 'VAULT_EMBED_STATE') {
-        setEmbedVideoState({
-          hasVideo: true,
-          paused: Boolean(data.paused),
-          muted: Boolean(data.muted),
-          currentTime: Number(data.currentTime) || 0,
-          duration: Number(data.duration) || 0,
-        });
-      }
-    };
-
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [embed, discoveredStreamUrl]);
+  useEffect(() => { setEmbedLoaded(false); }, [embedTargetUrl, activeMode]);
 
   // Wire direct preview <video> / HLS engine
   useEffect(() => {
@@ -388,20 +271,9 @@ export default function EmbedWatchPage() {
       hlsRef.current = null;
     }
     const videoEl = videoRef.current;
-    if (!videoEl || activeMode !== 'preview' || !effectiveDirectStream || !currentStrategy) return;
+    if (!videoEl || activeMode !== 'preview' || !effectiveDirectStream) return;
 
-    const buildSrc = (strategy: PreviewStrategy): string => {
-      if (strategy === 'direct') return effectiveDirectStream;
-      if (strategy === 'proxy-embed' && embed?.embedUrl) {
-        return `/api/stream-proxy?url=${encodeURIComponent(effectiveDirectStream)}&ref=${encodeURIComponent(embed.embedUrl)}`;
-      }
-      if (strategy === 'proxy-source' && embed?.sourceUrl) {
-        return `/api/stream-proxy?url=${encodeURIComponent(effectiveDirectStream)}&ref=${encodeURIComponent(embed.sourceUrl)}`;
-      }
-      return `/api/stream-proxy?url=${encodeURIComponent(effectiveDirectStream)}&noRef=1`;
-    };
-
-    const targetSrc = buildSrc(currentStrategy);
+    const targetSrc = effectiveDirectStream;
     setPreviewError('');
     setIsBuffering(true);
     setHlsLevels([]);
@@ -411,8 +283,10 @@ export default function EmbedWatchPage() {
 
     const attachHls = (srcToLoad: string) => {
       if (Hls.isSupported()) {
+        const canRecover = recoveryBudget();
         const hls = new Hls({
           enableWorker: true,
+          backBufferLength: 45,
           lowLatencyMode: false,
         });
         hlsRef.current = hls;
@@ -440,7 +314,11 @@ export default function EmbedWatchPage() {
           videoEl.play().catch(() => {});
         });
         hls.on(Hls.Events.ERROR, (_, data) => {
-          if (cancelled || !data.fatal) return;
+          if (cancelled || !data.fatal || hlsRef.current !== hls) return;
+          if (canRecover()) {
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) return hls.startLoad();
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError();
+          }
           hls.destroy();
           hlsRef.current = null;
           advancePreviewStrategy();
@@ -453,48 +331,16 @@ export default function EmbedWatchPage() {
       }
     };
 
-    if (currentStrategy === 'direct') {
-      if (/\.m3u8(\?|$)/i.test(targetSrc)) {
-        attachHls(targetSrc);
-      } else {
-        videoEl.src = targetSrc;
-        videoEl.load();
-      }
+    if (/\.m3u8([?#]|$)/i.test(targetSrc)) {
+      attachHls(targetSrc);
     } else {
-      // Probe via same-origin proxy to detect HLS (#EXTM3U) vs HTML error pages vs MP4
-      (async () => {
-        try {
-          const probeRes = await fetch(`${targetSrc}&probe=1`);
-          if (cancelled) return;
-          if (probeRes.ok) {
-            const probe = await probeRes.json();
-            if (cancelled) return;
-
-            if (!probe.ok || probe.looksLikeHtml || probe.status >= 400) {
-              advancePreviewStrategy();
-              return;
-            }
-            if (probe.isHls || /\.m3u8(\?|$)/i.test(effectiveDirectStream)) {
-              attachHls(targetSrc);
-              return;
-            }
-          }
-        } catch {
-          // Proceed with standard attachment below
-        }
-
-        if (cancelled) return;
-        if (/\.m3u8(\?|$)/i.test(effectiveDirectStream)) {
-          attachHls(targetSrc);
-        } else {
-          videoEl.src = targetSrc;
-          videoEl.load();
-        }
-      })();
+      videoEl.src = targetSrc;
+      videoEl.load();
     }
 
     return () => {
       cancelled = true;
+
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -503,7 +349,7 @@ export default function EmbedWatchPage() {
   }, [
     activeMode,
     effectiveDirectStream,
-    currentStrategy,
+
     embed?.embedUrl,
     embed?.sourceUrl,
     advancePreviewStrategy,
@@ -551,6 +397,7 @@ export default function EmbedWatchPage() {
   useEffect(() => {
     if (activeMode !== 'preview') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('button, a, select, [role=slider]'))) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
@@ -595,12 +442,6 @@ export default function EmbedWatchPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeMode, revealControls, triggerSkipFlash]);
 
-  const sendEmbedCmd = (cmd: string, delta?: number) => {
-    try {
-      embedIframeRef.current?.contentWindow?.postMessage({ type: 'VAULT_EMBED_CMD', cmd, delta }, '*');
-    } catch {}
-  };
-
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
@@ -624,7 +465,7 @@ export default function EmbedWatchPage() {
 
   const updateSeekFromClientX = (clientX: number, commitSeek: boolean) => {
     const bar = seekBarRef.current;
-    if (!bar || !duration) return;
+    if (!bar || !Number.isFinite(duration) || duration <= 0) return;
     const rect = bar.getBoundingClientRect();
     const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     const target = pct * duration;
@@ -694,7 +535,7 @@ export default function EmbedWatchPage() {
     if (!embed) return;
     const targetUrl = effectiveDirectStream;
     if (!targetUrl) {
-      showToast('Play the video in Safe Proxy Embed or click Refresh first to detect its downloadable video stream.');
+      showToast('No direct file is available. Open the original provider for download options.');
       return;
     }
 
@@ -782,9 +623,8 @@ export default function EmbedWatchPage() {
         }
       }
       if (!canvas && effectiveDirectStream) {
-        const refQuery = embed.sourceUrl ? `&ref=${encodeURIComponent(embed.sourceUrl)}` : '';
-        const proxied = `/api/stream-proxy?url=${encodeURIComponent(effectiveDirectStream)}${refQuery}`;
-        canvas = await extractRealVideoFrameCanvas(proxied, currentTime > 0 ? currentTime : 3);
+
+        canvas = await extractRealVideoFrameCanvas(effectiveDirectStream, currentTime > 0 ? currentTime : 3);
       }
       if (!canvas) {
         showToast('Frame capture requires a direct stream preview; try Upload Thumb or Refresh Details.');
@@ -821,7 +661,7 @@ export default function EmbedWatchPage() {
       if (res?.success && res.embed) {
         setEmbed(res.embed);
         updateSingleEmbedInCache(res.embed);
-        setPreviewStrategyIndex(0);
+
         setPreviewError('');
         showToast('Metadata and stream links refreshed');
       }
@@ -872,7 +712,7 @@ export default function EmbedWatchPage() {
       if (res?.success && res.embed) {
         setEmbed(res.embed);
         updateSingleEmbedInCache(res.embed);
-        setPreviewStrategyIndex(0);
+
         setPreviewError('');
         setShowEditModal(false);
         showToast('Embed details saved');
@@ -928,11 +768,8 @@ export default function EmbedWatchPage() {
   }
 
   const hasDirectPreview = Boolean(effectiveDirectStream);
-  const officialIframe = isOfficialTrustedIframe(embedTargetUrl);
-  const activeEmbedIframeSrc =
-    embedSubMode === 'proxy'
-      ? `/api/embed-proxy?url=${encodeURIComponent(embedTargetUrl)}&ref=${encodeURIComponent(embed.sourceUrl)}`
-      : embedTargetUrl;
+  const officialIframe = officialFrame(embedTargetUrl);
+  const activeEmbedIframeSrc = embedTargetUrl;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#090A0F] text-[#F4F5F8]">
@@ -1049,7 +886,7 @@ export default function EmbedWatchPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setPreviewStrategyIndex(0);
+
                     setPreviewError('');
                     setActiveMode('preview');
                   }}
@@ -1108,84 +945,41 @@ export default function EmbedWatchPage() {
                   : 'relative w-full aspect-video max-h-[75vh] overflow-hidden bg-black'
               }
             >
+              {!frameAllowed ? (
+                <div className={styles.gate}>
+                  <p>Loading this player may share your IP address with {frameHost}.</p>
+                  <button type="button" onClick={() => setAllowedFrame(frameKey)}>Load external player</button>
+                </div>
+              ) : <>
               {!embedLoaded && (
                 <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#090A0F]/95 gap-3 pointer-events-none">
                   <div className="w-9 h-9 border-2 border-white/20 border-t-indigo-400 rounded-full animate-spin" />
                   <span className="text-xs font-medium text-slate-300">
-                    {embedSubMode === 'proxy'
-                      ? `Loading ${embed.platform} in Safe In-App Embed Proxy...`
-                      : `Loading ${embed.platform} embed player...`}
+                    Loading {embed.platform} player…
                   </span>
                 </div>
               )}
 
               <iframe
-                ref={embedIframeRef}
-                key={`${embed._id}-${embedSubMode}-${embedKey}`}
+
+                key={`${embed._id}-${embedKey}`}
                 src={activeEmbedIframeSrc}
                 onLoad={() => setEmbedLoaded(true)}
                 className="absolute inset-0 w-full h-full border-0 block"
                 allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                 allowFullScreen
-                referrerPolicy="no-referrer-when-downgrade"
-                {...(embedSubMode === 'proxy' || !officialIframe
-                  ? { sandbox: 'allow-scripts allow-same-origin allow-forms allow-presentation' }
+                referrerPolicy={officialIframe ? 'strict-origin' : 'no-referrer'}
+                {...(!officialIframe
+                  ? { sandbox: 'allow-scripts allow-forms allow-presentation' }
                   : {})}
                 title={embed.title}
               />
+              </>}
             </div>
 
             {/* Integrated Player Control Bar for Embed Mode */}
             <div className="bg-[#0C0E15] border-t border-white/[0.08] px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {/* Interactive playback controls wired directly to any HTML5 video inside Safe Proxy Embed */}
-                {embedSubMode === 'proxy' && embedVideoState.hasVideo && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => sendEmbedCmd('togglePlay')}
-                      className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-500 hover:bg-indigo-400 text-white rounded-lg font-medium cursor-pointer"
-                      aria-label={embedVideoState.paused ? 'Play' : 'Pause'}
-                    >
-                      {embedVideoState.paused ? (
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                      ) : (
-                        <Pause className="w-3.5 h-3.5" />
-                      )}
-                      <span>{embedVideoState.paused ? 'Play' : 'Pause'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => sendEmbedCmd('seekBy', -10)}
-                      className="p-1.5 bg-[#131620] hover:bg-[#191D29] border border-white/[0.08] text-slate-300 hover:text-white rounded-lg cursor-pointer"
-                      title="Back 10s"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => sendEmbedCmd('seekBy', 10)}
-                      className="p-1.5 bg-[#131620] hover:bg-[#191D29] border border-white/[0.08] text-slate-300 hover:text-white rounded-lg cursor-pointer"
-                      title="Forward 10s"
-                    >
-                      <RotateCw className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => sendEmbedCmd('toggleMute')}
-                      className="p-1.5 bg-[#131620] hover:bg-[#191D29] border border-white/[0.08] text-slate-300 hover:text-white rounded-lg cursor-pointer"
-                      title={embedVideoState.muted ? 'Unmute' : 'Mute'}
-                    >
-                      {embedVideoState.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                    </button>
-                    {embedVideoState.duration > 0 && (
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums px-1">
-                        {formatTime(embedVideoState.currentTime)} / {formatTime(embedVideoState.duration)}
-                      </span>
-                    )}
-                  </>
-                )}
-
                 <button
                   type="button"
                   onClick={() => {
@@ -1198,28 +992,9 @@ export default function EmbedWatchPage() {
                   <span>Reload Embed</span>
                 </button>
 
-                {/* Manual toggle between Direct Iframe and Safe Proxy Embed fallback */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmbedLoaded(false);
-                    setEmbedSubMode((m) => (m === 'proxy' ? 'direct' : 'proxy'));
-                    setEmbedKey((k) => k + 1);
-                  }}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
-                    embedSubMode === 'proxy'
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                      : 'bg-[#131620] hover:bg-[#191D29] border-white/[0.08] text-slate-300'
-                  }`}
-                  title={
-                    embedFrameReason
-                      ? `Direct iframe blocked by ${embedFrameReason}; using Safe In-App Proxy`
-                      : 'Switch between direct iframe and safe in-app proxy embed'
-                  }
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>{embedSubMode === 'proxy' ? 'Safe Proxy Active' : 'Try Safe Proxy Fallback'}</span>
-                </button>
+                <a href={embedTargetUrl} rel="noopener noreferrer" target="_blank" className="text-xs text-indigo-300 hover:underline">
+                  Open on provider
+                </a>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1227,7 +1002,7 @@ export default function EmbedWatchPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setPreviewStrategyIndex(0);
+
                       setPreviewError('');
                       setActiveMode('preview');
                     }}
@@ -1357,18 +1132,6 @@ export default function EmbedWatchPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveMode('embed');
-                        setEmbedSubMode('proxy');
-                        setEmbedLoaded(false);
-                        setEmbedKey((k) => k + 1);
-                      }}
-                      className="px-3.5 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      Safe Proxy Fallback
-                    </button>
-                    <button
-                      type="button"
                       onClick={handleRefreshMetadata}
                       disabled={isRefreshing}
                       className="px-3.5 py-2 bg-[#191D29] hover:bg-white/[0.08] border border-white/10 text-slate-200 text-xs font-semibold rounded-lg cursor-pointer"
@@ -1383,7 +1146,7 @@ export default function EmbedWatchPage() {
             {/* Production-Grade Controls Bar — auto-hides on idle during playback */}
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3.5 sm:px-4 pt-12 pb-3 space-y-2 transition-opacity duration-300 ${
+              className={`${styles.panel} absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3.5 sm:px-4 pt-12 pb-3 space-y-2 transition-opacity duration-300 ${
                 showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -1396,27 +1159,46 @@ export default function EmbedWatchPage() {
                 aria-valuemax={duration || 100}
                 aria-valuenow={currentTime}
                 tabIndex={0}
+                aria-valuetext={formatTime(currentTime) + ' of ' + formatTime(duration)}
+                onKeyDown={(e) => {
+                  const time = seekTarget(e.key, currentTime, duration);
+                  if (time === null || !videoRef.current) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  videoRef.current.currentTime = time;
+                  setCurrentTime(time);
+                  revealControls();
+                }}
+                onPointerCancel={() => {
+                  isScrubbingRef.current = false;
+                  setHoverSeekInfo(null);
+                }}
+                onLostPointerCapture={() => {
+                  isScrubbingRef.current = false;
+                  setHoverSeekInfo(null);
+                }}
                 onPointerDown={(e) => {
+                  if (!e.isPrimary || e.button !== 0) return;
                   isScrubbingRef.current = true;
                   e.currentTarget.setPointerCapture(e.pointerId);
-                  updateSeekFromClientX(e.clientX, true);
+                  updateSeekFromClientX(e.clientX, false);
                   revealControls();
                 }}
                 onPointerMove={(e) => {
-                  updateSeekFromClientX(e.clientX, isScrubbingRef.current);
+                  if (e.isPrimary) updateSeekFromClientX(e.clientX, false);
                 }}
                 onPointerUp={(e) => {
-                  if (isScrubbingRef.current) {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId) && isScrubbingRef.current) {
                     isScrubbingRef.current = false;
                     e.currentTarget.releasePointerCapture(e.pointerId);
                     updateSeekFromClientX(e.clientX, true);
                   }
                 }}
-                onPointerLeave={() => {
-                  isScrubbingRef.current = false;
+                onPointerLeave={(e) => {
+                  if (!e.isPrimary || isScrubbingRef.current) return;
                   setHoverSeekInfo(null);
                 }}
-                className="relative w-full py-2 cursor-pointer group/seek touch-none"
+                className={`${styles.timeline} relative w-full flex items-center cursor-pointer group/seek`}
               >
                 {hoverSeekInfo && duration > 0 && (
                   <div
@@ -1433,16 +1215,16 @@ export default function EmbedWatchPage() {
                   />
                   <div
                     className="absolute inset-y-0 left-0 bg-indigo-500 rounded-full"
-                    style={{ width: `${duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0}%` }}
+                    style={{ width: `${duration > 0 ? Math.min(100, ((isScrubbingRef.current && hoverSeekInfo ? hoverSeekInfo.time : currentTime) / duration) * 100) : 0}%` }}
                   />
                 </div>
                 <div
                   className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-indigo-400 shadow-md ring-2 ring-white/80 opacity-0 group-hover/seek:opacity-100 transition-opacity pointer-events-none"
-                  style={{ left: `${duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0}%` }}
+                  style={{ left: `${duration > 0 ? Math.min(100, ((isScrubbingRef.current && hoverSeekInfo ? hoverSeekInfo.time : currentTime) / duration) * 100) : 0}%` }}
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2 text-xs">
+              <div className={styles.row}>
                 <div className="flex items-center gap-1 sm:gap-2">
                   <button
                     type="button"
@@ -1452,10 +1234,10 @@ export default function EmbedWatchPage() {
                   >
                     {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
                   </button>
-                  <button type="button" onClick={() => skipSeconds(-10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Back 10s (J)">
+                  <button type="button" data-jump="" onClick={() => skipSeconds(-10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Back 10s (J)">
                     <RotateCcw className="w-4 h-4" />
                   </button>
-                  <button type="button" onClick={() => skipSeconds(10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Forward 10s (L)">
+                  <button type="button" data-jump="" onClick={() => skipSeconds(10)} className="p-1.5 text-slate-300 hover:text-white cursor-pointer" title="Forward 10s (L)">
                     <RotateCw className="w-4 h-4" />
                   </button>
                   <div className="flex items-center gap-1.5 ml-0.5 sm:ml-1">
@@ -1473,7 +1255,7 @@ export default function EmbedWatchPage() {
                       aria-label="Volume"
                     />
                   </div>
-                  <span className="font-mono text-[11px] text-slate-300 tabular-nums ml-1 sm:ml-2">
+                  <span data-time="" className="font-mono text-[11px] text-slate-300 tabular-nums ml-1 sm:ml-2">
                     {formatTime(currentTime)} / {formatTime(duration)}
                   </span>
                 </div>
@@ -1534,7 +1316,7 @@ export default function EmbedWatchPage() {
                   {pipSupported && (
                     <button
                       type="button"
-                      onClick={togglePictureInPicture}
+                      data-extra="" onClick={togglePictureInPicture}
                       className="p-1.5 text-slate-300 hover:text-white cursor-pointer hidden sm:inline-flex"
                       title="Picture in Picture"
                       aria-label="Picture in Picture"
@@ -1564,14 +1346,14 @@ export default function EmbedWatchPage() {
               <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
               <span>
                 Playing <strong className="text-slate-200 font-medium">{embed.sourceDomain || embed.platform}</strong> inside Vault
-                {embedSubMode === 'proxy' ? ' (Safe Proxy Fallback active)' : ' (Direct Embed)'}.
+
               </span>
             </span>
             {hasDirectPreview && (
               <button
                 type="button"
                 onClick={() => {
-                  setPreviewStrategyIndex(0);
+
                   setPreviewError('');
                   setActiveMode('preview');
                 }}
@@ -1793,21 +1575,7 @@ export default function EmbedWatchPage() {
         </section>
 
         {/* Recommended Embeds Shelf */}
-        {recommendations.length > 0 && (
-          <section className="space-y-3 pt-2">
-            <h3 className="text-sm font-semibold text-white tracking-tight flex items-center justify-between">
-              <span>More Embedded Videos</span>
-              <span className="text-[11px] font-mono text-slate-500 tabular-nums">
-                {recommendations.length} saved embeds
-              </span>
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {recommendations.map((item) => (
-                <EmbedVideoCard key={item._id} video={item} />
-              ))}
-            </div>
-          </section>
-        )}
+        <VideoSuggestions key={embed._id} current={embed} items={recommendations.map(video => ({ video, source: 'embed' as const }))} />
       </main>
     </div>
   );

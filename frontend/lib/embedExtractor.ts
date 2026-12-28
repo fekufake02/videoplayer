@@ -252,7 +252,7 @@ function detectKnownPlatform(parsedUrl: URL): {
     };
   }
 
-  if (host === 'youtube.com' || host === 'youtu.be' || host === 'music.youtube.com') {
+  if (host === 'youtube.com' || host === 'youtu.be' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
     let vidId = parsedUrl.searchParams.get('v') || '';
     if (!vidId && host === 'youtu.be') {
       vidId = parsedUrl.pathname.replace(/^\/+/, '').split('/')[0];
@@ -261,10 +261,10 @@ function detectKnownPlatform(parsedUrl: URL): {
       const m = parsedUrl.pathname.match(/\/(?:embed|shorts|live|v)\/([a-zA-Z0-9_-]{6,})/);
       if (m?.[1]) vidId = m[1];
     }
-    if (vidId) {
+    if (/^[\w-]{6,}$/.test(vidId)) {
       return {
         platform: 'YouTube',
-        embedUrl: `https://www.youtube.com/embed/${vidId}?autoplay=1&rel=0`,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${vidId}?autoplay=1&rel=0`,
         thumbnailUrl: `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg`,
         oEmbedEndpoint: `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vidId}`)}&format=json`,
         defaultTitle: `YouTube Video (${vidId})`,
@@ -276,9 +276,11 @@ function detectKnownPlatform(parsedUrl: URL): {
   if (host === 'vimeo.com' || host === 'player.vimeo.com') {
     const m = parsedUrl.pathname.match(/\/(?:video\/)?(\d{5,})/);
     if (m?.[1]) {
+      const hash = parsedUrl.searchParams.get('h') || parsedUrl.pathname.split('/').pop();
+      const privateHash = hash && hash !== m[1] && /^[\w-]+$/.test(hash) ? '&h=' + hash : '';
       return {
         platform: 'Vimeo',
-        embedUrl: `https://player.vimeo.com/video/${m[1]}?autoplay=1`,
+        embedUrl: `https://player.vimeo.com/video/${m[1]}?autoplay=1${privateHash}`,
         oEmbedEndpoint: `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(`https://vimeo.com/${m[1]}`)}`,
         defaultTitle: `Vimeo Video (${m[1]})`,
         isOfficialIframeProvider: true,
@@ -326,12 +328,14 @@ function detectKnownPlatform(parsedUrl: URL): {
     }
   }
 
-  if (host === 'drive.google.com') {
-    const m = parsedUrl.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{15,})/) || [null, parsedUrl.searchParams.get('id') || ''];
-    if (m[1]) {
+  if (host === 'drive.google.com' || host === 'drive.usercontent.google.com') {
+    const m = parsedUrl.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{15,})/) || [null, parsedUrl.searchParams.get('id') || ''];
+    if (m[1] && /^[\w-]+$/.test(m[1])) {
+      const key = parsedUrl.searchParams.get('resourcekey');
+      const suffix = key ? '?resourcekey=' + encodeURIComponent(key) : '';
       return {
         platform: 'Google Drive',
-        embedUrl: `https://drive.google.com/file/d/${m[1]}/preview`,
+        embedUrl: `https://drive.google.com/file/d/${m[1]}/preview${suffix}`,
         thumbnailUrl: `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1280`,
         defaultTitle: 'Google Drive Video',
         isOfficialIframeProvider: true,
@@ -442,7 +446,7 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
   }
 
   // 2. HTML / OpenGraph / JSON-LD / video stream extraction from sourceUrl
-  if (!DIRECT_VIDEO_EXT_RE.test(parsedUrl.pathname)) {
+  if (!known.isOfficialIframeProvider && !DIRECT_VIDEO_EXT_RE.test(parsedUrl.pathname)) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
@@ -631,7 +635,7 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
   };
 
   // Preserve embedUrl even if host uses X-Frame-Options/CSP — the player handles safe proxy embed fallback cleanly!
-  const effectiveEmbedUrl = embedUrl && !isSamePageAsSource(embedUrl) ? embedUrl : undefined;
+  const effectiveEmbedUrl = embedUrl && (known.isOfficialIframeProvider || !isSamePageAsSource(embedUrl)) ? embedUrl : undefined;
 
   let playbackType: ExtractedPlaybackType = 'iframe';
   if (effectiveEmbedUrl && directMediaUrl) {
