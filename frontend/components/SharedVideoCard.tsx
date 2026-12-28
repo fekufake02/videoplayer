@@ -1,5 +1,6 @@
 'use client';
 
+import { historyKey, readHistory } from '../lib/watchHistory';
 import { driveDownloadUrl } from '../lib/playback';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
@@ -24,7 +25,7 @@ import {
   FolderLock,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { generateAndUploadThumbnail } from '../lib/thumbnailGenerator';
+
 import { ThumbnailLoader } from './ThumbnailLoader';
 import { saveLibraryState } from '../lib/libraryState';
 import {
@@ -65,7 +66,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
   onOpenDetails,
 }) => {
   const pathname = usePathname();
-  const { settings } = useAuth();
+  const { settings, user } = useAuth();
   const shouldBlockThumbnail =
     (pathname === '/' || pathname === '' || pathname === '/#') && !!settings?.blockPlaceholders;
 
@@ -157,6 +158,11 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
     if (driveProg) currentPos = driveProg.position;
   }
 
+  const [devicePosition, setDevicePosition] = useState<number>();
+  useEffect(() => {
+    setDevicePosition(settings?.saveWatchHistory ? readHistory(user?.id || '')[historyKey(isDrive ? 'drive' : 'vault', video._id)]?.position : undefined);
+  }, [video._id, isDrive, user?.id, settings?.saveWatchHistory]);
+  currentPos = settings?.saveWatchHistory ? devicePosition ?? currentPos : 0;
   const duration = video.duration || 0;
   const isCompleted = isVideoCompleted(currentPos, duration);
   const progressPct = duration > 0 ? Math.min(100, Math.round((currentPos / duration) * 100)) : 0;
@@ -164,25 +170,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
   const handleMouseEnter = async () => {
     if (shouldBlockThumbnail || isDrive) return;
     const v = video as IVideo;
-    if (!thumbnailUrl && !v.thumbnailKey) {
-      try {
-        const res = await api.getStreamUrl(v._id);
-        if (res?.streamUrl) {
-          generateAndUploadThumbnail(res.streamUrl, v.originalFilename)
-            .then((result) => {
-              if (result?.thumbnailKey) {
-                api.attachThumbnail(v._id, result.thumbnailKey, result.blurhash).catch(() => {});
-                api.getThumbnailUrl(v._id).then((t) => {
-                  if (t?.thumbnailUrl) setThumbnailUrl(t.thumbnailUrl);
-                }).catch(() => {});
-              }
-            })
-            .catch(() => {});
-        }
-      } catch (err) {
-        console.error('Failed to get stream URL:', err);
-      }
-    } else if (v.thumbnailKey && !thumbnailUrl) {
+    if (v.thumbnailKey && !thumbnailUrl) {
       try {
         const res = await api.getThumbnailUrl(v._id);
         if (res?.thumbnailUrl) {
@@ -296,7 +284,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
   return (
     <div
       id={`${sourceType}-video-card-${video._id}`}
-      className={`group relative bg-[#131620] border rounded-[14px] overflow-hidden transition-all duration-200 ${
+      className={`media-card group relative bg-[#131620] border rounded-[14px] overflow-hidden transition-all duration-200 ${
         viewMode === 'list' ? 'flex flex-col sm:flex-row items-stretch' : 'flex flex-col'
       } hover:bg-[#191D29] hover:border-white/[0.14] select-none ${
         isSelected ? 'border-accent ring-1 ring-accent/50' : 'border-white/[0.08]'
@@ -304,7 +292,7 @@ export const SharedVideoCard: React.FC<SharedVideoCardProps> = ({
     >
       {/* Thumbnail Container (16:9 Aspect Ratio) */}
       <Link
-        href={watchHref}
+        prefetch={false} href={watchHref}
         onClick={handleCardClick}
         onMouseEnter={handleMouseEnter}
         className={`relative ${

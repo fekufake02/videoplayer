@@ -3,6 +3,7 @@
 import styles from '@/components/Playback.module.css';
 import { recoveryBudget, driveDownloadUrl, drivePreviewUrl } from '@/lib/playback';
 
+import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -54,8 +55,8 @@ import { updateSingleDriveVideoInCache } from '../../../../lib/driveState';
 import { VideoSuggestions } from '@/components/VideoSuggestions';
 import { IVideo } from '../../../../types';
 import {
-  saveDrivePlaybackProgress,
-  getDrivePlaybackProgress,
+
+
   getNextVideoInQueue,
   getPrevVideoInQueue,
 } from '../../../../lib/collectionsManager';
@@ -111,7 +112,7 @@ export default function DriveWatchPage() {
   const isSeekingRef = useRef<boolean>(false);
   const retryCountRef = useRef<number>(0);
   const currentTimeRef = useRef<number>(0);
-  const resumeAppliedForIdRef = useRef<string | null>(null);
+  const viewing = useViewing(videoRef, 'drive', video?._id || '', !loading && !isLoading && isAuthenticated && activePlayer === 'native', 0, streamNonce);
 
   // Settings Menu State
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -206,7 +207,7 @@ export default function DriveWatchPage() {
     pendingPlayAfterLoadRef.current = false;
     isSeekingRef.current = false;
     retryCountRef.current = 0;
-    resumeAppliedForIdRef.current = null;
+
     if (id) {
       setContactSheetUrl(getCachedContactSheet(id) || null);
     } else {
@@ -221,16 +222,6 @@ export default function DriveWatchPage() {
   useEffect(() => {
     if (!video) return;
     setEngineMode(detectDriveEngine(streamSrc));
-    if (resumeAppliedForIdRef.current !== video._id) {
-      resumeAppliedForIdRef.current = video._id;
-      const savedProgress = getDrivePlaybackProgress(video._id) ?? getDrivePlaybackProgress(id);
-      const savedPos = savedProgress?.position ?? 0;
-      const knownDur = video.duration || savedProgress?.duration || 0;
-      if (savedPos > 2 && (!knownDur || savedPos < knownDur - 5)) {
-        pendingSeekRef.current = savedPos;
-        setCurrentTime(savedPos);
-      }
-    }
   }, [video, id, streamSrc, detectDriveEngine]);
 
 
@@ -664,9 +655,6 @@ export default function DriveWatchPage() {
       if (isBuffering && !isSeekingRef.current) setIsBuffering(false);
       if (!videoRef.current.error && videoRef.current.readyState >= 3) {
         retryCountRef.current = 0;
-      }
-      if (id && Math.floor(cur) % 5 === 0) {
-        saveDrivePlaybackProgress(id, cur, videoRef.current.duration || duration || 0);
       }
     }
   };
@@ -1379,7 +1367,7 @@ export default function DriveWatchPage() {
               muted={isMuted}
               playsInline
               loop={isLooping}
-              onClick={togglePlay}
+              onClick={e => viewing.click(e, togglePlay, handleSkipBy, skipInterval)}
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
               onCanPlay={() => {
@@ -1415,6 +1403,7 @@ export default function DriveWatchPage() {
             />
 
             {/* Native Playback Error / Recovery Overlay */}
+            {viewing.overlay}
             {nativeError && (
               <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-6 text-center animate-fade-in">
                 <div className="max-w-md w-full bg-[#131620] border border-amber-500/30 rounded-2xl p-6 shadow-2xl space-y-4">

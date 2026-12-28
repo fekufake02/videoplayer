@@ -39,5 +39,7 @@
   .grid a { display: grid; grid-template-columns: 40% minmax(0,1fr); gap: 12px; align-items: center; }
   .caption { padding: 0; }
   .filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .filters button:last-child:nth-child(odd) { grid-column: 1/-1; }
   .filters button { justify-content: center; padding: 0 4px; }
 }
+.progress { position: absolute; height: 4px; bottom: 0; left: 0; background: #b9c4ff; }

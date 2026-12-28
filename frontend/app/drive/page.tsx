@@ -1,5 +1,6 @@
 'use client';
 
+import { LibraryOverview } from '@/components/LibraryOverview';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../context/AuthContext';
@@ -228,6 +229,7 @@ export default function DriveGalleryPage() {
 
         {/* Main Content Area */}
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6">
+          {!searchQuery && <LibraryOverview source="drive" videos={videos} />}
           {/* Top Header & Actions Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
             <div>

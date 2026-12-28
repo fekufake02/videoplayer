@@ -1,8 +1,9 @@
 'use client';
 
+import { LibraryOverview } from '@/components/LibraryOverview';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+
 import { useAuth } from '../context/AuthContext';
 import { useUpload } from '../context/UploadContext';
 import { api } from '../lib/api';
@@ -11,7 +12,7 @@ import { Navbar } from '../components/Navbar';
 import { VideoCard } from '../components/VideoCard';
 import { VideoGrid } from '../components/VideoGrid';
 import { LibrarySidebar, LibraryNavSection } from '../components/LibrarySidebar';
-import { ThumbnailLoader } from '../components/ThumbnailLoader';
+
 import { EditMetadataModal } from '../components/EditMetadataModal';
 import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
 import { PlayCircle, Clock, Sparkles, Heart, Play, ChevronRight, FolderHeart, Plus, Trash2, ListMusic } from 'lucide-react';
@@ -533,79 +534,9 @@ export default function LibraryHomePage() {
             </div>
           )}
 
-          {/* Continue Watching Carousel Section (If any exist) */}
-          {(activeNavSection === 'home' || activeNavSection === 'continue') &&
-            homeSections.continueWatching &&
-            homeSections.continueWatching.length > 0 &&
-            !searchQuery && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm sm:text-base font-semibold text-white tracking-tight flex items-center gap-2">
-                  <PlayCircle className="w-4 h-4 text-indigo-400" />
-                  <span>Continue Watching</span>
-                </h3>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {homeSections.continueWatching.slice(0, activeNavSection === 'continue' ? 12 : 4).map((vid) => {
-                  const progressPct =
-                    vid.duration && vid.duration > 0 && vid.lastPosition
-                      ? Math.min(100, Math.round((vid.lastPosition / vid.duration) * 100))
-                      : 0;
-                  const matchedVid =
-                    gridVideos.find((g) => g._id === vid._id) ||
-                    homeSections.recentlyWatched?.find((g) => g._id === vid._id) ||
-                    homeSections.mostWatched?.find((g) => g._id === vid._id) ||
-                    homeSections.recentlyAdded?.find((g) => g._id === vid._id);
-
-                  return (
-                    <div
-                      key={vid._id}
-                      className="group relative bg-[#131620] border border-white/[0.07] rounded-xl overflow-hidden hover:border-white/[0.14] transition-all p-2.5 flex items-center gap-3 select-none"
-                    >
-                      <Link
-                        href={`/watch/${vid._id}`}
-                        className="relative w-28 sm:w-32 aspect-video bg-[#090A0F] rounded-lg overflow-hidden shrink-0 flex items-center justify-center cursor-pointer group-hover:scale-[1.02] transition-transform"
-                      >
-                        <ThumbnailLoader
-                          videoId={vid._id}
-                          src={vid.thumbnailUrl || matchedVid?.thumbnailUrl}
-                          blurhash={vid.blurhash || matchedVid?.blurhash}
-                          fallbackText={vid.originalFilename || vid.title}
-                          alt={vid.title}
-                          blocked={!!settings?.blockPlaceholders}
-                          autoGenerate
-                          loading="eager"
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                          <div className="w-7 h-7 rounded-full bg-indigo-500 text-white flex items-center justify-center">
-                            <Play className="w-3 h-3 fill-current translate-x-0.5" />
-                          </div>
-                        </div>
-                        {progressPct > 0 && (
-                          <div className="absolute bottom-0 inset-x-0 h-1 bg-white/10">
-                            <div className="h-full bg-indigo-400" style={{ width: `${progressPct}%` }} />
-                          </div>
-                        )}
-                      </Link>
-
-                      <div className="flex-1 min-w-0 pr-1">
-                        <Link
-                          href={`/watch/${vid._id}`}
-                          className="font-medium text-xs text-slate-100 hover:text-indigo-300 line-clamp-1 transition-colors"
-                        >
-                          {vid.title}
-                        </Link>
-                        <div className="text-[11px] text-slate-400 font-mono mt-1 tabular-nums">
-                          {progressPct}% • {formatDuration(vid.lastPosition || 0)}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+          {!searchQuery && ['home','vault','watched','continue'].includes(activeNavSection) && (
+            <LibraryOverview source="vault" section={activeNavSection}
+              videos={[...homeSections.continueWatching, ...homeSections.recentlyWatched, ...gridVideos]} />
           )}
 
           {/* Video Grid */}

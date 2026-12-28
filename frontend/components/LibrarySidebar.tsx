@@ -148,9 +148,9 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   }, [isMobileDrawerOpen, onCloseMobileDrawer]);
 
   const navItemClass = (isActive: boolean) =>
-    `relative flex items-center gap-3 px-3 h-9 rounded-[8px] text-[13px] font-medium transition-all group cursor-pointer focus-visible:outline-accent ${
+    `relative flex items-center gap-3 px-3 h-10 rounded-xl text-sm font-medium transition-colors group cursor-pointer focus-visible:outline-accent ${
       isActive
-        ? 'bg-[rgba(129,140,248,0.12)] text-[#A5B4FC] font-semibold before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-r before:bg-[#818CF8]'
+        ? 'bg-[#272d48] text-[#dbe0ff] font-semibold'
         : 'text-[#A1A6B5] hover:text-[#F4F5FA] hover:bg-[#191D29]'
     }`;
 

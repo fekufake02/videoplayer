@@ -3,6 +3,7 @@
 import styles from '@/components/Playback.module.css';
 import { recoveryBudget, seekTarget, officialFrame } from '@/lib/playback';
 
+import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -106,7 +107,7 @@ export default function EmbedWatchPage() {
 
   const hlsRef = useRef<Hls | null>(null);
   const thumbnailFileInputRef = useRef<HTMLInputElement | null>(null);
-  const playRecordedRef = useRef<string | null>(null);
+  const viewing = useViewing(videoRef, 'embed', embed?._id || '', !loading && !isLoading && isAuthenticated && activeMode === 'preview');
   const [allowedFrame, setAllowedFrame] = useState('');
   const downloadAbortRef = useRef<AbortController | null>(null);
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -199,14 +200,6 @@ export default function EmbedWatchPage() {
         setRecommendations(others);
       }
 
-      if (playRecordedRef.current !== found._id) {
-        playRecordedRef.current = found._id;
-        api.recordEmbedPlay(found._id).then((pRes) => {
-          if (pRes?.success && typeof pRes.playCount === 'number') {
-            setEmbed((prev) => (prev ? { ...prev, playCount: pRes.playCount } : prev));
-          }
-        }).catch(() => {});
-      }
     } catch (err: any) {
       setError(err?.message || 'Could not load embedded video.');
     } finally {
@@ -449,7 +442,7 @@ export default function EmbedWatchPage() {
     const target = Math.max(0, Math.min(v.duration || duration || 0, v.currentTime + delta));
     v.currentTime = target;
     setCurrentTime(target);
-    triggerSkipFlash(delta > 0 ? `+${delta}s` : `${delta}s`);
+
   };
 
   const updateSeekFromClientX = (clientX: number, commitSeek: boolean) => {
@@ -1033,8 +1026,7 @@ export default function EmbedWatchPage() {
               poster={embed.thumbnailUrl?.startsWith('/') ? embed.thumbnailUrl : undefined}
               playsInline
               preload="metadata"
-              onClick={togglePlay}
-              onDoubleClick={toggleFullscreen}
+              onClick={e => viewing.click(e, togglePlay, skipSeconds, 10, toggleFullscreen)}
               onLoadedMetadata={() => {
                 if (videoRef.current) {
                   setDuration(videoRef.current.duration || 0);
@@ -1083,13 +1075,14 @@ export default function EmbedWatchPage() {
               </div>
             )}
 
+            {viewing.overlay}
             {/* Centered Play Button Overlay when paused */}
             {!isPlaying && !isBuffering && !previewError && (
               <button
                 type="button"
                 onClick={togglePlay}
                 aria-label="Play video"
-                className="absolute inset-0 z-10 flex items-center justify-center bg-black/20 hover:bg-black/30 transition-colors cursor-pointer"
+                className="absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-10 rounded-full cursor-pointer"
               >
                 <div className="w-16 h-16 rounded-full bg-indigo-500/95 hover:bg-indigo-400 text-white flex items-center justify-center shadow-2xl ring-4 ring-white/15 transition-transform hover:scale-105">
                   <Play className="w-7 h-7 fill-current translate-x-0.5" />

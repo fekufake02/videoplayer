@@ -1,3 +1,4 @@
+import { Settings } from '../models/Settings';
 import { Response } from 'express';
 import crypto from 'crypto';
 import { EmbedVideo } from '../models/EmbedVideo';
@@ -216,6 +217,11 @@ export const deleteEmbed = async (req: AuthenticatedRequest, res: Response): Pro
 
 export const recordEmbedPlay = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
+    const settings = await Settings.findOne({ userId: req.userId });
+    if (settings?.saveWatchHistory === false) {
+      res.status(200).json({ success: true });
+      return;
+    }
     const doc = await EmbedVideo.findByIdAndUpdate(
       req.params.id,
       { $inc: { playCount: 1 }, $set: { lastPlayedAt: new Date() } },

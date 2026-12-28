@@ -1,5 +1,6 @@
 'use client';
 
+import { Play as VaultMark } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../context/AuthContext';
@@ -97,8 +98,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
 
           <Link href="/" className="inline-flex items-center gap-2.5 group shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500 text-white font-extrabold inline-flex items-center justify-center text-sm shadow-md shadow-indigo-500/20 group-hover:scale-105 transition-transform tracking-tight shrink-0">
-              V
+            <div className="w-9 h-9 rounded-xl bg-indigo-200 text-indigo-950 font-extrabold inline-flex items-center justify-center text-sm shadow-md shadow-indigo-500/20 group-hover:scale-105 transition-transform tracking-tight shrink-0">
+              <VaultMark size={16} fill="currentColor" aria-hidden />
             </div>
             <span className="font-extrabold text-sm text-white tracking-tight leading-none hidden sm:inline">
               My Vault
@@ -114,10 +115,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               <input
                 ref={searchInputRef}
                 type="text"
-                placeholder="Search videos by title, tags, or notes..."
+                placeholder="Search titles, tags and notes"
                 value={searchQuery || ''}
                 onChange={(e) => onSearchChange(e.target.value)}
-                className="w-full h-8 pl-9 pr-14 bg-[#131620] border border-white/[0.08] rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/60 focus:bg-[#161a26] transition-all"
+                className="w-full h-10 pl-9 pr-14 bg-[#131620] border border-white/[0.08] rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/60 focus:bg-[#161a26] transition-all"
               />
               <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none flex items-center">
                 <kbd className="px-1.5 py-0.5 text-[10px] font-mono text-slate-500 bg-white/[0.05] border border-white/[0.08] rounded leading-none">

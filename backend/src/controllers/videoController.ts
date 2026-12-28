@@ -647,7 +647,7 @@ export const updateProgress = async (req: AuthenticatedRequest, res: Response): 
     const settings = await Settings.findOne({ userId });
     const saveWatchHistory = settings ? settings.saveWatchHistory : true;
 
-    video.lastPosition = position;
+    if (saveWatchHistory) video.lastPosition = position;
     if (duration && typeof duration === 'number' && duration > 0) {
       video.duration = duration;
     }
