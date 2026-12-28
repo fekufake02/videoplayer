@@ -1,7 +1,7 @@
 'use client';
 
 import styles from '@/components/Playback.module.css';
-import { recoveryBudget, driveDownloadUrl } from '@/lib/playback';
+import { recoveryBudget, driveDownloadUrl, drivePreviewUrl } from '@/lib/playback';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -81,7 +81,7 @@ export default function DriveWatchPage() {
     }
     return 'auto';
   });
-  const [activePlayer, setActivePlayer] = useState<'native' | 'embed'>('native');
+  const [activePlayer, setActivePlayer] = useState<'native' | 'embed'>(playbackPreference === 'embed' ? 'embed' : 'native');
   const [switchToast, setSwitchToast] = useState<string>('');
   const [showSourceMenu, setShowSourceMenu] = useState(false);
 
@@ -1213,7 +1213,7 @@ export default function DriveWatchPage() {
     );
   }
 
-  const embedSrc = `https://drive.google.com/file/d/${video.driveFileId}/preview`;
+  const embedSrc = drivePreviewUrl(video);
   const effectiveNativeSrc = streamSrc;
   const siblingVideos = allVideos.filter((v) => v._id !== video._id).slice(0, 4);
   const nextVideo = getNextVideoInQueue(video._id, allVideos);
@@ -1285,7 +1285,7 @@ export default function DriveWatchPage() {
                 >
                   <div>
                     <div>Native Drive Player</div>
-                    <div className="text-[10px] text-slate-400">HTTP range streaming with full controls</div>
+                    <div className="text-[10px] text-slate-400">Direct playback with custom controls</div>
                   </div>
                   {playbackPreference === 'native' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
                 </button>
@@ -1312,7 +1312,7 @@ export default function DriveWatchPage() {
           <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.07] shadow-2xl group">
             {allowedPreview !== embedSrc ? (
               <div className={styles.gate}>
-                <p>Google will receive your IP address when the preview loads.</p>
+                <p>Google can see your IP address when you load this player.</p>
                 <button type="button" onClick={() => setAllowedPreview(embedSrc)}>Load Google Drive preview</button>
               </div>
             ) : <>
@@ -1375,7 +1375,7 @@ export default function DriveWatchPage() {
               key={streamNonce}
               src={engineMode === 'native' ? effectiveNativeSrc : undefined}
               poster={video.thumbnailUrl}
-              preload="auto"
+              preload="metadata"
               muted={isMuted}
               playsInline
               loop={isLooping}

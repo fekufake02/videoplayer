@@ -306,6 +306,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       url.startsWith('/') ||
       url.startsWith('blob:') ||
       url.startsWith('data:') ||
+      /^https:\/\/[a-z0-9.-]+\.backblazeb2\.com\//i.test(url) ||
       url.includes('zencdn.net') ||
       url.includes('interactive-examples.mdn.mozilla.net') ||
       url.includes('githubusercontent.com')
@@ -1878,14 +1879,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               <h3 className="text-base font-bold text-white mb-1">
                 {playbackErrorKind === 'network'
                   ? 'Stream Connection Interrupted'
-                  : 'Codec Not Supported by Browser'}
+                  : 'Unable to play this video'}
               </h3>
               <p className="text-xs text-zinc-400 leading-relaxed">
                 {playbackErrorKind === 'network' ? (
                   'The storage stream timed out or expired during playback. Retry to resume from your current timestamp.'
                 ) : (
                   <>
-                    This video was encoded with <span className="text-amber-300 font-semibold">HEVC (H.265) / High Profile</span>, which desktop web browsers (Chrome/Brave) cannot decode inside HTML5. The file on B2 storage is 100% intact.
+                    This browser could not read the stream. Check file access or try downloading it for a compatible player.
                   </>
                 )}
               </p>

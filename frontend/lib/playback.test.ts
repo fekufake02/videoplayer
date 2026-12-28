@@ -1,11 +1,12 @@
 import { rankedSuggestions, type Media, type Suggestion } from './suggestions';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { driveDownloadUrl, seekTarget, officialFrame, recoveryBudget } from './playback';
+import { driveDownloadUrl, drivePreviewUrl, seekTarget, officialFrame, recoveryBudget } from './playback';
 import { extractEmbedMetadata } from './embedExtractor';
 
 test('Drive playback goes directly to the provider and keeps access keys', () => {
   const url = driveDownloadUrl({ driveFileId: 'id123', driveViewUrl: 'https://drive.google.com/open?id=id123&resourcekey=abc' });
+  assert.equal(drivePreviewUrl({ driveFileId: 'id123', driveViewUrl: 'https://drive.google.com/open?id=id123&resourcekey=abc' }), 'https://drive.google.com/file/d/id123/preview?resourcekey=abc');
   assert.equal(url, 'https://drive.usercontent.google.com/download?id=id123&export=download&resourcekey=abc');
   assert.equal(driveDownloadUrl({ driveFileId: 'id', driveStreamUrl: 'https://cdn.example.org/a.mp4' }), 'https://cdn.example.org/a.mp4');
 });

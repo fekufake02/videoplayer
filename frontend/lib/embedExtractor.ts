@@ -228,6 +228,25 @@ function extractDirectMediaFromHtml(html: string, baseUrl: string): string | und
   return scoreMediaCandidate(unique[0]) > -50 ? unique[0] : undefined;
 }
 
+// Limit metadata reads even when the remote host ignores Range or mislabels a file.
+async function readMetadata(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let result = '';
+  try {
+    while (limit > 0) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      result += decoder.decode(value.subarray(0, limit), { stream: true });
+      limit -= value.byteLength;
+    }
+    return result + decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 function detectKnownPlatform(parsedUrl: URL): {
   platform: string;
   embedUrl?: string;
@@ -457,6 +476,7 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Range: 'bytes=0-749999',
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'en-US,en;q=0.9',
         },
@@ -465,9 +485,10 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
 
       const ctype = (resp.headers.get('content-type') || '').toLowerCase();
       if (ctype.startsWith('video/') || ctype.includes('mpegurl') || ctype.includes('mp2t')) {
+        await resp.body?.cancel();
         directMediaUrl = resp.url || sourceUrl;
       } else if (resp.ok && (ctype.includes('text/html') || ctype.includes('application/xhtml') || !ctype)) {
-        const html = (await resp.text()).slice(0, 750_000);
+        const html = await readMetadata(resp, 750_000);
         const finalSourceUrl = resp.url || sourceUrl;
         const jsonLd = extractJsonLdVideo(html);
 
@@ -584,6 +605,7 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
           Referer: sourceUrl,
+          Range: 'bytes=0-749999',
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'en-US,en;q=0.9',
         },
@@ -592,9 +614,10 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
 
       const eCtype = (eResp.headers.get('content-type') || '').toLowerCase();
       if (eCtype.startsWith('video/') || eCtype.includes('mpegurl')) {
+        await eResp.body?.cancel();
         directMediaUrl = eResp.url || embedUrl;
       } else if (eResp.ok && (eCtype.includes('text/html') || eCtype.includes('xhtml') || !eCtype)) {
-        const embedHtml = (await eResp.text()).slice(0, 600_000);
+        const embedHtml = await readMetadata(eResp, 600_000);
         const extractedFromEmbed = extractDirectMediaFromHtml(embedHtml, eResp.url || embedUrl);
         if (extractedFromEmbed) {
           directMediaUrl = extractedFromEmbed;
@@ -634,7 +657,6 @@ export async function extractEmbedMetadata(rawUrl: string): Promise<ExtractedEmb
     }
   };
 
-  // Preserve embedUrl even if host uses X-Frame-Options/CSP — the player handles safe proxy embed fallback cleanly!
   const effectiveEmbedUrl = embedUrl && (known.isOfficialIframeProvider || !isSamePageAsSource(embedUrl)) ? embedUrl : undefined;
 
   let playbackType: ExtractedPlaybackType = 'iframe';

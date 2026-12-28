@@ -195,7 +195,6 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({ childr
    */
   const uploadSingleFile = async (
     task: UploadTask,
-    storageKey: string,
     uploadUrl: string
   ): Promise<void> => {
     const { file, totalBytes, id } = task;
@@ -256,7 +255,8 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
 
       const targetUrl = new URL(uploadUrl);
-      if (targetUrl.protocol !== 'https:' || targetUrl.origin === window.location.origin) {
+      if (targetUrl.protocol !== 'https:' || targetUrl.origin === window.location.origin ||
+          (process.env.NEXT_PUBLIC_BACKEND_URL && targetUrl.origin === new URL(process.env.NEXT_PUBLIC_BACKEND_URL).origin)) {
         throw new Error('Direct storage upload is unavailable. Check your storage configuration.');
       }
       xhr.open('PUT', targetUrl.href, true);
@@ -306,7 +306,7 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       // Step 2: Upload file smoothly in a single continuous stream
-      await uploadSingleFile(task, storageKey, uploadUrl);
+      await uploadSingleFile(task, uploadUrl);
 
       // Step 3: Generate and upload thumbnail after video upload finishes
       let thumbnailKey: string | undefined = task.thumbnailKey;

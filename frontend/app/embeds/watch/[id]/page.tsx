@@ -107,7 +107,6 @@ export default function EmbedWatchPage() {
   const hlsRef = useRef<Hls | null>(null);
   const thumbnailFileInputRef = useRef<HTMLInputElement | null>(null);
   const playRecordedRef = useRef<string | null>(null);
-  const retriedRefreshForIdRef = useRef<string | null>(null);
   const [allowedFrame, setAllowedFrame] = useState('');
   const downloadAbortRef = useRef<AbortController | null>(null);
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -233,33 +232,10 @@ export default function EmbedWatchPage() {
     catch { return 'the external provider'; }
   })();
 
-  const advancePreviewStrategy = useCallback(async () => {
-    if (embed && retriedRefreshForIdRef.current !== embed._id) {
-      retriedRefreshForIdRef.current = embed._id;
-      try {
-        const refreshed = await api.refreshEmbedMetadata(embed._id);
-        if (refreshed?.success && refreshed.embed) {
-          setEmbed(refreshed.embed);
-          updateSingleEmbedInCache(refreshed.embed);
-          if (
-            refreshed.embed.directMediaUrl &&
-            refreshed.embed.directMediaUrl !== effectiveDirectStream
-          ) {
-
-            setPreviewError('');
-            return;
-          }
-        }
-      } catch {
-        // Fall through to error panel
-      }
-    }
-
+  const showDirectError = useCallback(() => {
     setIsBuffering(false);
-    setPreviewError(
-      'Direct stream could not be loaded directly (expired token or strict CDN protection). Switch to Embed Mode to play seamlessly inside the app.'
-    );
-  }, [embed, effectiveDirectStream]);
+    setPreviewError('This browser cannot play the direct stream. Refresh the link or try the provider player.');
+  }, []);
 
   useEffect(() => { setEmbedLoaded(false); }, [embedTargetUrl, activeMode]);
 
@@ -274,6 +250,7 @@ export default function EmbedWatchPage() {
     if (!videoEl || activeMode !== 'preview' || !effectiveDirectStream) return;
 
     const targetSrc = effectiveDirectStream;
+    let transport: { destroy: () => void } | undefined;
     setPreviewError('');
     setIsBuffering(true);
     setHlsLevels([]);
@@ -321,18 +298,33 @@ export default function EmbedWatchPage() {
           }
           hls.destroy();
           hlsRef.current = null;
-          advancePreviewStrategy();
+          showDirectError();
         });
       } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
         videoEl.src = srcToLoad;
         videoEl.load();
       } else {
-        advancePreviewStrategy();
+        showDirectError();
       }
     };
 
     if (/\.m3u8([?#]|$)/i.test(targetSrc)) {
       attachHls(targetSrc);
+    } else if (/\.(?:m2?ts|mts|flv)(?:[?#]|$)/i.test(targetSrc)) {
+      // Only load the transport-stream decoder for files that need it.
+      import('mpegts.js').then((module) => {
+        const mpegts = module.default;
+        if (cancelled) return;
+        if (!mpegts.isSupported()) return showDirectError();
+        const player = mpegts.createPlayer({
+          type: /\.flv(?:[?#]|$)/i.test(targetSrc) ? 'flv' : 'mpegts',
+          url: targetSrc, isLive: false,
+        }, { autoCleanupSourceBuffer: true });
+        transport = player;
+        player.on(mpegts.Events.ERROR, () => { if (!cancelled) showDirectError(); });
+        player.attachMediaElement(videoEl);
+        player.load();
+      }).catch(() => { if (!cancelled) showDirectError(); });
     } else {
       videoEl.src = targetSrc;
       videoEl.load();
@@ -340,7 +332,7 @@ export default function EmbedWatchPage() {
 
     return () => {
       cancelled = true;
-
+      transport?.destroy();
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -349,10 +341,7 @@ export default function EmbedWatchPage() {
   }, [
     activeMode,
     effectiveDirectStream,
-
-    embed?.embedUrl,
-    embed?.sourceUrl,
-    advancePreviewStrategy,
+    showDirectError,
   ]);
 
   useEffect(() => {
@@ -1041,7 +1030,7 @@ export default function EmbedWatchPage() {
           >
             <video
               ref={videoRef}
-              poster={embed.thumbnailUrl}
+              poster={embed.thumbnailUrl?.startsWith('/') ? embed.thumbnailUrl : undefined}
               playsInline
               preload="metadata"
               onClick={togglePlay}
@@ -1082,7 +1071,7 @@ export default function EmbedWatchPage() {
               onWaiting={() => setIsBuffering(true)}
               onCanPlay={() => setIsBuffering(false)}
               onError={() => {
-                advancePreviewStrategy();
+                showDirectError();
               }}
               className="absolute inset-0 w-full h-full object-contain object-center cursor-pointer block"
             />

@@ -36,7 +36,11 @@ export function officialFrame(url: string): boolean {
 
 export function driveDownloadUrl(video: { driveFileId: string; driveStreamUrl?: string; driveViewUrl?: string }) {
   const direct = video.driveStreamUrl;
-  if (direct && /^https:\/\//i.test(direct) && new URL(direct).hostname !== 'drive.google.com') return direct;
+  if (direct && /^https:\/\//i.test(direct)) {
+    try {
+      if (new URL(direct).hostname !== 'drive.google.com') return direct;
+    } catch { /* Use the stored file ID instead. */ }
+  }
   const url = new URL('https://drive.usercontent.google.com/download');
   url.searchParams.set('id', video.driveFileId);
   url.searchParams.set('export', 'download');
@@ -47,5 +51,12 @@ export function driveDownloadUrl(video: { driveFileId: string; driveStreamUrl?: 
       if (key) url.searchParams.set('resourcekey', key);
     } catch { /* Ignore malformed legacy metadata. */ }
   }
+  return url.href;
+}
+
+export function drivePreviewUrl(video: Parameters<typeof driveDownloadUrl>[0]) {
+  const url = new URL('https://drive.google.com/file/d/' + encodeURIComponent(video.driveFileId) + '/preview');
+  const key = new URL(driveDownloadUrl(video)).searchParams.get('resourcekey');
+  if (key) url.searchParams.set('resourcekey', key);
   return url.href;
 }

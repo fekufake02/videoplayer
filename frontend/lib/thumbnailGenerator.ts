@@ -104,34 +104,7 @@ export async function extractVideoFrame(
     return createFallbackCanvas(labelFallback);
   }
 
-  // Convert remote network URLs to local Blob URLs to eliminate CORS canvas taint completely
-  if (videoUrl.startsWith('http://') || videoUrl.startsWith('https://')) {
-    try {
-      // Fetch first 8MB using HTTP Range header for ultra-fast <300ms chunk retrieval
-      const resp = await fetch(videoUrl, {
-        headers: { Range: 'bytes=0-8388607' },
-      });
-      if (resp.ok || resp.status === 206) {
-        const buf = await resp.arrayBuffer();
-        const fetchedBlob = new Blob([buf], { type: 'video/mp4' });
-        videoUrl = URL.createObjectURL(fetchedBlob);
-        isBlobUrl = true;
-      }
-    } catch (e) {
-      console.warn('Partial video fetch for thumbnail failed, attempting fallback full fetch:', e);
-      try {
-        const resp = await fetch(videoUrl);
-        if (resp.ok) {
-          const fetchedBlob = await resp.blob();
-          videoUrl = URL.createObjectURL(fetchedBlob);
-          isBlobUrl = true;
-        }
-      } catch (err) {
-        console.warn('Network video fetch for thumbnail failed, using direct network URL:', err);
-      }
-    }
-  }
-
+  // Let the browser seek directly. Never buffer a whole remote file for a thumbnail.
   // 4. Create an offscreen video element attached to DOM to ensure hardware frame rendering
   return new Promise((resolve) => {
     const video = document.createElement('video');
@@ -144,7 +117,7 @@ export async function extractVideoFrame(
 
     video.muted = true;
     video.playsInline = true;
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.autoplay = false;
 
     // Attach offscreen in DOM so the browser's video decoder pipeline allocates hardware frame buffer

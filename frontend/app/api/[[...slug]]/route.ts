@@ -760,6 +760,10 @@ export async function GET(
   const slug = params?.slug || [];
   const path = slug.join('/');
 
+  if (slug[0] === 'videos' && ['stream-url', 'download-url', 'thumbnail-url'].includes(slug[2]) && !checkRequestAuth(req)) {
+    return NextResponse.json({ success: false, error: { message: 'Unauthorized' } }, { status: 401 });
+  }
+
   // 1. Health check
   if (path === 'health' || path === '') {
     return new NextResponse('OK', { status: 200 });

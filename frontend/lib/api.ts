@@ -44,6 +44,14 @@ class ApiClient {
       throw new Error(errorMessage);
     }
 
+    // Never send a file to a legacy relay, even during a staggered deployment.
+    if (data?.uploadUrl && typeof window !== 'undefined') {
+      const target = new URL(data.uploadUrl, API_BASE_URL.startsWith('/') ? window.location.origin : API_BASE_URL);
+      const apiOrigin = new URL(API_BASE_URL, window.location.origin).origin;
+      if (target.protocol !== 'https:' || [window.location.origin, apiOrigin].includes(target.origin)) {
+        throw new Error('Direct storage upload is unavailable. Check B2 configuration.');
+      }
+    }
     return data;
   }
 
