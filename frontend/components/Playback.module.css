@@ -72,11 +72,11 @@
   .row [data-time] { display: none !important; }
   .row [data-navigation] { display: none !important; }
 }
-@container player (max-width: 360px) {
+@container player (max-width: 420px) {
   .row [data-compact-jump] { display: none !important; }
 }
 @container player (max-width: 300px) {
-  .row > div > button, .row > div > div > button { min-width: 36px; padding-inline: 4px; }
+  .row > div > button, .row > div > div > button { min-width: 40px; padding-inline: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .panel, .panel *, .visibleOnFocus { transition: none !important; }
@@ -112,4 +112,77 @@
 .stage .panel button[data-play]:hover { background: white; }
 @container stage (max-width: 530px) {
   .stage .panel { background: linear-gradient(transparent,#060813b0 40%,#060813f2); }
+}
+
+.surface { touch-action: manipulation; }
+.stage:fullscreen .surface { touch-action: none; }
+.stage:fullscreen .panel {
+  padding-left: max(8px, env(safe-area-inset-left));
+  padding-right: max(8px, env(safe-area-inset-right));
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+.stage:fullscreen .topRow {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.sheet {
+  position: fixed;
+  bottom: 0;
+  right: 0;
+  z-index: 91;
+  width: min(100%, 420px);
+  max-height: 88vh;
+  max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border-radius: 22px 22px 0 0;
+  pointer-events: auto;
+}
+.sheet button { min-height: 44px; }
+.sheet button[aria-label="Close menu"], .sheet button[aria-label="Back to settings menu"] { min-width: 44px; }
+.picker {
+  appearance: none;
+  border: 1px solid #ffffff20;
+  border-radius: 10px;
+  background-color: #202539;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 5px;
+}
+.swipe {
+  position: absolute;
+  top: 28%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 46;
+  pointer-events: none;
+  white-space: nowrap;
+  background: #101423ef;
+  color: white;
+  border-radius: 24px;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .topRow button, .topRow a { min-height: 40px; min-width: 40px; justify-content: center; }
+  .topRow button svg { width: 17px; height: 17px; }
+  .stage .panel { padding-top: 0; }
+  .stage .panel .row { margin-top: 0; }
+  .stage .row button { min-height: 44px; }
+  .stage .row button svg { width: 18px; height: 18px; }
+}
+
+/* Leave a clear band for taps between the header and the timeline. */
+.topRow a, .topRow button { pointer-events: auto; }
+@media (pointer: coarse), (max-width: 767px) {
+  .stage:not(:fullscreen):not(:global(.fixed)) {
+    min-height: 192px;
+    max-height: 75vh;
+    max-height: 75dvh;
+  }
+  .picker { max-width: 68px; }
 }

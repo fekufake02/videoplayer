@@ -3,6 +3,7 @@
 import styles from '@/components/Playback.module.css';
 import { recoveryBudget, driveDownloadUrl, driveSources, drivePreviewUrl } from '@/lib/playback';
 
+import { useFullscreenSwipes } from '@/hooks/useMobilePlayer';
 import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -100,6 +101,7 @@ export default function DriveWatchPage() {
   const [isMuted, setIsMuted] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const swipe = useFullscreenSwipes(videoRef, isFullscreen, setVolume, setIsMuted);
   const [isBuffering, setIsBuffering] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [nativeError, setNativeError] = useState<string>('');
@@ -953,10 +955,17 @@ export default function DriveWatchPage() {
     }
   };
 
+  useEffect(() => {
+    const sync = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+
   const toggleFullscreen = useCallback(() => {
     if (!containerRef.current) return;
     if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      if (containerRef.current.requestFullscreen) containerRef.current.requestFullscreen().catch(() => {});
+      else (videoRef.current as HTMLVideoElement & { webkitEnterFullscreen?: () => void })?.webkitEnterFullscreen?.();
     } else {
       document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
     }
@@ -1671,6 +1680,8 @@ export default function DriveWatchPage() {
               muted={isMuted}
               playsInline
               loop={isLooping}
+              {...swipe.events}
+              style={swipe.style}
               onClick={e => viewing.click(e, togglePlay, handleSkipBy, skipInterval)}
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
@@ -1701,13 +1712,14 @@ export default function DriveWatchPage() {
                 setIsBuffering(false);
               }}
               onError={handleNativeVideoError}
-              className={`w-full h-full cursor-pointer transition-all ${
+              className={`${styles.surface} w-full h-full cursor-pointer transition-all ${
                 aspectRatio === 'fill' ? 'object-cover' : 'object-contain'
               }`}
             />
 
             {/* Native Playback Error / Recovery Overlay */}
             {viewing.overlay}
+            {swipe.feedback}
             {nativeError && (
               <div className="absolute inset-0 z-50 flex flex-col items-center overflow-y-auto bg-black/90 p-2 sm:p-6 text-center animate-fade-in">
                 <div className="my-auto max-w-md w-full bg-[#131620] border border-amber-500/30 rounded-2xl p-3 sm:p-6 shadow-2xl space-y-2">
@@ -1824,7 +1836,7 @@ export default function DriveWatchPage() {
 
                   {/* Volume Slider */}
                   <div className="flex items-center gap-1.5 group/vol">
-                    <button onClick={toggleMute} className="p-1 hover:text-indigo-400 transition-colors cursor-pointer">
+                    <button aria-label={isMuted ? 'Unmute' : 'Mute'} onClick={toggleMute} className="p-1 hover:text-indigo-400 transition-colors cursor-pointer">
                       {isMuted || volume === 0 ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
                     </button>
                     <input
@@ -1907,7 +1919,7 @@ export default function DriveWatchPage() {
                   <button
                     onClick={toggleFullscreen}
                     className="p-1.5 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    title="Fullscreen"
+                    title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
                   >
                     {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
                   </button>
