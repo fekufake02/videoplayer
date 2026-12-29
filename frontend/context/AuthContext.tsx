@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
+import { watchVault } from '../lib/vaultActivity';
 import { api } from '../lib/api';
 import { IUser, ISettings } from '../types';
 
@@ -38,7 +39,7 @@ interface AuthContextType {
   togglePrivacyMode: () => void;
   setPrivacyMode: (active: boolean) => void;
   lockApp: () => void;
-  unlockApp: () => void;
+  suspendFrames: boolean;
   enterDecoyMode: () => void;
   exitDecoyMode: (pinOrPass: string) => boolean;
   updateDecoyConfig: (newCfg: Partial<DecoyConfig>) => void;
@@ -51,9 +52,6 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const LOCK_KEY = 'vault_locked';
-const UNLOCKED_KEY = 'vault_unlocked';
-const PRIVACY_KEY = 'vault_privacy_active';
 const DECOY_KEY = 'vault_decoy_active';
 
 function setSecurityFlag(key: string, active: boolean) {
@@ -105,174 +103,73 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const router = useRouter();
   const pathname = usePathname();
 
-  // Synchronously restore lock / privacy / decoy state on client mount before auth check finishes
-  // so locked or privacy-shielded reloads never flash private content for even a single frame.
+  const [suspendFrames, setSuspendFrames] = useState(false);
+  const [screenCovered, setScreenCovered] = useState(false);
+  const coveredContent = React.useRef<HTMLDivElement>(null);
+  const showCover = screenCovered && !isLocked && !isDecoyActive;
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const isLoginRoute = window.location.pathname === '/login';
-    const hasToken = !!localStorage.getItem('metime_auth_token');
+    if (coveredContent.current) coveredContent.current.inert = showCover;
+  }, [showCover]);
 
-    if (
-      !isLoginRoute &&
-      (hasToken || hasSecurityFlag(LOCK_KEY) || hasSecurityFlag(PRIVACY_KEY) || hasSecurityFlag(DECOY_KEY))
-    ) {
-      if (hasSecurityFlag(DECOY_KEY)) {
-        setIsDecoyActive(true);
-      }
-      if (hasSecurityFlag(LOCK_KEY)) {
-        setIsLocked(true);
-        setIsPrivacyActive(true);
-      } else if (hasSecurityFlag(PRIVACY_KEY)) {
-        setIsPrivacyActive(true);
-      }
-    }
-  }, []);
-
-  // Cross-tab synchronization for lock / privacy / decoy changes
+  // The server session identifies the account. Unlock permission belongs only
+  // to the current document, never to browser storage or another tab.
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleStorageSync = (e: StorageEvent) => {
-      if (e.key === LOCK_KEY) {
-        const locked = e.newValue === 'true';
-        setIsLocked(locked);
-        if (locked) {
-          setIsPrivacyActive(true);
-        } else if (!hasSecurityFlag(PRIVACY_KEY)) {
-          setIsPrivacyActive(false);
-        }
-      } else if (e.key === PRIVACY_KEY) {
-        if (!hasSecurityFlag(LOCK_KEY)) {
-          setIsPrivacyActive(e.newValue === 'true');
-        }
-      } else if (e.key === DECOY_KEY) {
-        setIsDecoyActive(e.newValue === 'true');
-      } else if (e.key === 'metime_auth_token' && !e.newValue) {
-        setIsAuthenticated(false);
-        setUser(null);
-        setIsLocked(false);
-        setIsPrivacyActive(false);
-        setIsDecoyActive(false);
-      }
-    };
-    window.addEventListener('storage', handleStorageSync);
-    return () => window.removeEventListener('storage', handleStorageSync);
-  }, []);
-
-  const checkAuth = useCallback(async (isInitialColdMount = false) => {
+    let cancelled = false;
     try {
-      const data = await api.getMe();
-      if (data.authenticated && data.user) {
-        setIsAuthenticated(true);
-        setUser(data.user);
-        if (data.settings) setSettings(data.settings);
-
-        if (isInitialColdMount && typeof window !== 'undefined') {
-          const isLoginRoute = window.location.pathname === '/login';
-          const explicitlyLocked = hasSecurityFlag(LOCK_KEY);
-          const privacyActive = hasSecurityFlag(PRIVACY_KEY);
-          const decoyActive = hasSecurityFlag(DECOY_KEY);
-          const isSessionUnlocked = hasSecurityFlag(UNLOCKED_KEY);
-
-          setIsDecoyActive(decoyActive);
-
-          if (!isLoginRoute && (explicitlyLocked || !isSessionUnlocked)) {
-            setIsLocked(true);
-            setIsPrivacyActive(true);
-            setSecurityFlag(LOCK_KEY, true);
-            setSecurityFlag(UNLOCKED_KEY, false);
-          } else {
-            setIsLocked(false);
-            setIsPrivacyActive(privacyActive);
-          }
-        }
-      } else {
-        setIsAuthenticated(false);
-        setUser(null);
-        setIsLocked(false);
-        setIsPrivacyActive(false);
-        setIsDecoyActive(false);
-        setSecurityFlag(UNLOCKED_KEY, false);
-        setSecurityFlag(LOCK_KEY, false);
-        setSecurityFlag(PRIVACY_KEY, false);
-        setSecurityFlag(DECOY_KEY, false);
-        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-          router.push('/login');
-        }
+      for (const key of ['vault_unlocked', 'vault_locked', 'vault_privacy_active']) {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
       }
-    } catch (error) {
-      // Preserve explicit lock/privacy/decoy overlay and auth state on transient errors if token or flags exist;
-      // real 401 responses already fire 'app:unauthorized' from api.ts.
-      const hasToken = typeof window !== 'undefined' && !!localStorage.getItem('metime_auth_token');
-      const hasLockFlag = hasSecurityFlag(LOCK_KEY);
-      const hasPrivacyFlag = hasSecurityFlag(PRIVACY_KEY);
-      const hasDecoyFlag = hasSecurityFlag(DECOY_KEY);
-      if (hasToken || hasLockFlag || hasPrivacyFlag || hasDecoyFlag) {
-        setIsAuthenticated(true);
-        if (hasDecoyFlag) setIsDecoyActive(true);
-        if (hasLockFlag) {
-          setIsLocked(true);
-          setIsPrivacyActive(true);
-        } else if (hasPrivacyFlag) {
-          setIsPrivacyActive(true);
-        }
-      } else {
-        setIsAuthenticated(false);
-        setUser(null);
-        setIsLocked(false);
-        setIsPrivacyActive(false);
-        setIsDecoyActive(false);
-        setSecurityFlag(UNLOCKED_KEY, false);
-        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-          router.push('/login');
-        }
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [router]);
-
-  useEffect(() => {
-    // Only run on initial cold mount of the app
-    checkAuth(true);
-  }, [checkAuth]);
-
-  // Listen for 401 unauthorized events
-  useEffect(() => {
-    const handleUnauthorized = () => {
+    } catch {}
+    const signedOut = () => {
       setIsAuthenticated(false);
       setUser(null);
+      setSettings(null);
       setIsLocked(false);
       setIsPrivacyActive(false);
       setIsDecoyActive(false);
-      setSecurityFlag(UNLOCKED_KEY, false);
-      setSecurityFlag(LOCK_KEY, false);
-      setSecurityFlag(PRIVACY_KEY, false);
+      setScreenCovered(false);
       setSecurityFlag(DECOY_KEY, false);
-      if (pathname !== '/login') {
-        router.push('/login');
-      }
+      if (window.location.pathname !== '/login') router.replace('/login');
     };
-
-    window.addEventListener('app:unauthorized', handleUnauthorized);
-    return () => window.removeEventListener('app:unauthorized', handleUnauthorized);
-  }, [pathname, router]);
+    api.getMe().then(data => {
+      if (cancelled) return;
+      if (!data.authenticated || !data.user) return signedOut();
+      setUser(data.user);
+      setSettings(data.settings ?? null);
+      setIsAuthenticated(true);
+      setIsLocked(true);
+      setIsDecoyActive(hasSecurityFlag(DECOY_KEY) && decoyConfig.enabled);
+    }).catch(() => {
+      if (!cancelled) signedOut();
+    }).finally(() => {
+      if (!cancelled) setIsLoading(false);
+    });
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'metime_auth_token' && !event.newValue) signedOut();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('app:unauthorized', signedOut);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('app:unauthorized', signedOut);
+    };
+  }, [router]);
 
   const login = async (password: string) => {
     const data = await api.login(password);
-    if (data.success) {
-      setIsAuthenticated(true);
-      setUser(data.user);
-      if (data.settings) setSettings(data.settings);
-      setIsLocked(false);
-      setIsPrivacyActive(false);
-      setIsDecoyActive(false);
-      setSecurityFlag(LOCK_KEY, false);
-      setSecurityFlag(PRIVACY_KEY, false);
-      setSecurityFlag(DECOY_KEY, false);
-      setSecurityFlag(UNLOCKED_KEY, true);
-      if (pathname === '/login') {
-        router.push('/');
-      }
+    if (!data.success) throw new Error('Incorrect password');
+    setScreenCovered(false);
+    setIsAuthenticated(true);
+    setUser(data.user);
+    if (data.settings) setSettings(data.settings);
+    setIsLocked(false);
+    setIsPrivacyActive(false);
+    setIsDecoyActive(false);
+    setSecurityFlag(DECOY_KEY, false);
+    if (pathname === '/login') {
+      router.push('/');
     }
   };
 
@@ -284,12 +181,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } finally {
       setIsAuthenticated(false);
       setUser(null);
+      setSettings(null);
+      setScreenCovered(false);
       setIsPrivacyActive(false);
       setIsLocked(false);
       setIsDecoyActive(false);
-      setSecurityFlag(UNLOCKED_KEY, false);
-      setSecurityFlag(LOCK_KEY, false);
-      setSecurityFlag(PRIVACY_KEY, false);
       setSecurityFlag(DECOY_KEY, false);
       router.push('/login');
     }
@@ -311,6 +207,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
     // 2. Dispatch event for floating mini-player and hooks
     if (typeof window !== 'undefined') {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       window.dispatchEvent(new CustomEvent('app:privacy-lock'));
       // 3. Pause all active video media in DOM
       document.querySelectorAll('video').forEach((v) => {
@@ -321,39 +218,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, []);
 
-  const togglePrivacyMode = useCallback(() => {
-    if (isLocked || hasSecurityFlag(LOCK_KEY)) return; // Do not toggle privacy shield down while hard-locked
-    setIsPrivacyActive((prev) => {
-      const next = !prev;
-      setSecurityFlag(PRIVACY_KEY, next);
-      if (next) triggerPrivacyLockout();
-      return next;
-    });
-  }, [isLocked, triggerPrivacyLockout]);
-
   const setPrivacyMode = useCallback((active: boolean) => {
-    if (!active && (isLocked || hasSecurityFlag(LOCK_KEY))) return;
+    if (isLocked) return;
     setIsPrivacyActive(active);
-    setSecurityFlag(PRIVACY_KEY, active);
     if (active) triggerPrivacyLockout();
   }, [isLocked, triggerPrivacyLockout]);
 
+  const togglePrivacyMode = useCallback(() => {
+    setPrivacyMode(!isPrivacyActive);
+  }, [isPrivacyActive, setPrivacyMode]);
+
   const lockApp = useCallback(() => {
     setIsLocked(true);
-    setIsPrivacyActive(true);
-    setSecurityFlag(LOCK_KEY, true);
-    setSecurityFlag(PRIVACY_KEY, true);
-    setSecurityFlag(UNLOCKED_KEY, false);
+    setIsPrivacyActive(false);
+    setScreenCovered(false);
     triggerPrivacyLockout();
   }, [triggerPrivacyLockout]);
-
-  const unlockApp = useCallback(() => {
-    setIsLocked(false);
-    setIsPrivacyActive(false);
-    setSecurityFlag(LOCK_KEY, false);
-    setSecurityFlag(PRIVACY_KEY, false);
-    setSecurityFlag(UNLOCKED_KEY, true);
-  }, []);
 
   // Decoy Mode Controls
   const enterDecoyMode = useCallback(() => {
@@ -365,27 +245,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const exitDecoyMode = useCallback((pinOrPass: string): boolean => {
     // Check against decoy exit PIN or default
     if (verifyDecoyExitPin(pinOrPass, decoyConfig.exitPin || '1234')) {
+      // The decoy PIN dismisses the decoy only. A locked vault stays locked.
       setIsDecoyActive(false);
-      setIsLocked(false);
-      setIsPrivacyActive(false);
       setSecurityFlag(DECOY_KEY, false);
-      setSecurityFlag(LOCK_KEY, false);
-      setSecurityFlag(PRIVACY_KEY, false);
-      setSecurityFlag(UNLOCKED_KEY, true);
       return true;
     }
-    // Alternatively accept master login
-    login(pinOrPass)
-      .then(() => {
-        setIsDecoyActive(false);
-        setIsLocked(false);
-        setIsPrivacyActive(false);
-        setSecurityFlag(DECOY_KEY, false);
-        setSecurityFlag(LOCK_KEY, false);
-        setSecurityFlag(PRIVACY_KEY, false);
-        setSecurityFlag(UNLOCKED_KEY, true);
-      })
-      .catch(() => {});
+    login(pinOrPass).catch(() => {});
     return false;
   }, [decoyConfig.exitPin, login]);
 
@@ -484,17 +349,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         },
       })) as PublicKeyCredential | null;
 
-      if (assertion) {
+      if (assertion && assertion.id === storedCred.id) {
+        const data = await api.getMe();
+        if (!data.authenticated || !data.user) return false;
+        setUser(data.user);
+        setSettings(data.settings ?? null);
+        setScreenCovered(false);
         // Biometric assertion verified on platform authenticator
         setIsLocked(false);
         setIsPrivacyActive(false);
         setIsDecoyActive(false);
         setIsAuthenticated(true);
-        setSecurityFlag(LOCK_KEY, false);
-        setSecurityFlag(PRIVACY_KEY, false);
         setSecurityFlag(DECOY_KEY, false);
-        setSecurityFlag(UNLOCKED_KEY, true);
-        checkAuth(false).catch(() => {});
+
         if (pathname === '/login') {
           router.push('/');
         }
@@ -518,75 +385,52 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const pendingSave = React.useRef(Promise.resolve());
   const updateUserSettings = async (newSettings: Partial<ISettings>) => {
     // Optimistically update local state immediately
     setSettings((prev) => (prev ? { ...prev, ...newSettings } : null));
     try {
-      const res = await api.updateSettings(newSettings);
-      if (res.success && res.settings) {
-        setSettings(res.settings);
-      }
+      // Keep rapid toggle writes ordered. An older response must not undo a later switch.
+      const save = pendingSave.current.then(async () => {
+        const res = await api.updateSettings(newSettings);
+        if (!res.success) throw new Error('Settings were not saved');
+      });
+      pendingSave.current = save.catch(() => {});
+      await save;
     } catch (e) {
       console.error('Failed to update settings:', e);
       // Revert on error
-      refreshSettings();
+      await pendingSave.current;
+      await refreshSettings();
       throw e;
     }
   };
 
-  // Window switch, Desktop switch, and Tab switch Security Listeners
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || isLocked || pathname === '/login') return;
+    return watchVault({
+      settings, lock: lockApp, suspend: setSuspendFrames,
+      cover: () => {
+        if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        setScreenCovered(true);
+      },
+    });
+  }, [isAuthenticated, isLocked, pathname === '/login', lockApp, settings]);
 
-    // Lock on Tab Switch ONLY if privacyTabHidden is enabled in settings
-    const handleVisibilityChange = () => {
-      if (document.hidden && settings?.privacyTabHidden) {
-        lockApp();
-      }
-    };
+  // A manual emergency lock reaches other open tabs. Unlocking stays local.
+  const lockAll = useCallback(() => {
+    lockApp();
+    try { localStorage.setItem('vault_lock_signal', String(Date.now())); } catch {}
+  }, [lockApp]);
 
-    // Lock on Window Blur ONLY if lockOnWindowBlur is enabled in settings
-    const handleBlur = () => {
-      if (settings?.lockOnWindowBlur) {
-        lockApp();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleBlur);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleBlur);
-    };
-  }, [isAuthenticated, lockApp, settings?.privacyTabHidden, settings?.lockOnWindowBlur]);
-
-  // Inactivity auto-lock timer
   useEffect(() => {
-    if (!settings || !settings.autoLockDuration || settings.autoLockDuration === 0 || !isAuthenticated || isLocked) {
-      return;
-    }
-
-    let timeoutId: NodeJS.Timeout;
-    const lockTimeMs = settings.autoLockDuration * 60 * 1000;
-
-    const resetTimer = () => {
-      clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => {
-        lockApp();
-      }, lockTimeMs);
+    const onSignal = (event: StorageEvent) => {
+      if (isAuthenticated && event.key === 'vault_lock_signal' && event.newValue) lockApp();
     };
-
-    resetTimer();
-
-    const activityEvents = ['mousemove', 'keydown', 'mousedown', 'touchstart', 'scroll'];
-    activityEvents.forEach((event) => window.addEventListener(event, resetTimer));
-
-    return () => {
-      clearTimeout(timeoutId);
-      activityEvents.forEach((event) => window.removeEventListener(event, resetTimer));
-    };
-  }, [settings?.autoLockDuration, isAuthenticated, isLocked, lockApp]);
+    window.addEventListener('storage', onSignal);
+    return () => window.removeEventListener('storage', onSignal);
+  }, [isAuthenticated, lockApp]);
 
   // Global Keyboard Shortcuts for Privacy ('P'), Lock ('Ctrl+Shift+L'), and Decoy (e.g. 'Alt+D')
   useEffect(() => {
@@ -615,7 +459,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // Emergency Lock: Ctrl + Shift + L or Shift + L
       if (e.key.toUpperCase() === 'L' && (e.ctrlKey || e.shiftKey)) {
         e.preventDefault();
-        lockApp();
+        lockAll();
         return;
       }
 
@@ -629,7 +473,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lockApp, togglePrivacyMode, enterDecoyMode, decoyConfig, settings?.keyboardShortcuts, isAuthenticated, isLocked, pathname]);
+  }, [lockAll, togglePrivacyMode, enterDecoyMode, decoyConfig, settings?.keyboardShortcuts, isAuthenticated, isLocked, pathname]);
 
   return (
     <AuthContext.Provider
@@ -648,8 +492,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         logout,
         togglePrivacyMode,
         setPrivacyMode,
-        lockApp,
-        unlockApp,
+        lockApp: lockAll,
+        suspendFrames,
         enterDecoyMode,
         exitDecoyMode,
         updateDecoyConfig,
@@ -660,7 +504,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         updateUserSettings,
       }}
     >
-      {children}
+      <div ref={coveredContent} className="contents" aria-hidden={showCover || undefined}>
+        {children}
+      </div>
+      {showCover && (
+        <div role="dialog" aria-modal="true" aria-label="Privacy screen"
+          className="fixed inset-0 z-[10000] grid place-content-center bg-[#090A0F]">
+          <button autoFocus className="rounded-xl bg-indigo-600 px-5 py-3 text-white"
+            onClick={() => setScreenCovered(false)}>Dismiss privacy screen</button>
+        </div>
+      )}
     </AuthContext.Provider>
   );
 };

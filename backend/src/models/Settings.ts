@@ -13,6 +13,8 @@ export interface ISettings extends Document {
   lockOnWindowBlur: boolean; // Lock when browser loses focus
   blockPlaceholders: boolean; // Privacy feature: block all thumbnails and placeholders
   pauseOnTabSwitch: boolean; // Pause video when switching tabs
+  muteOnTabSwitch: boolean;
+  shieldOnTabSwitch: boolean;
   keyboardShortcuts: boolean; // Enable panic & player hotkeys
   saveWatchHistory: boolean;
   theme: string;
@@ -33,6 +35,8 @@ const settingsSchema = new Schema<ISettings>(
     lockOnWindowBlur: { type: Boolean, default: false },
     blockPlaceholders: { type: Boolean, default: false },
     pauseOnTabSwitch: { type: Boolean, default: true },
+    muteOnTabSwitch: { type: Boolean, default: false },
+    shieldOnTabSwitch: { type: Boolean, default: false },
     keyboardShortcuts: { type: Boolean, default: true },
     saveWatchHistory: { type: Boolean, default: true },
     theme: { type: String, default: 'dark' },

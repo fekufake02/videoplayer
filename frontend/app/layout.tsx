@@ -46,9 +46,11 @@ export default function RootLayout({
             <UploadProvider>
               <PrivacyOverlay />
               <DecoyInterfaceWrapper />
-              <ProtectedContentWrapper>{children}</ProtectedContentWrapper>
-              <UploadDock />
-              <UploadModal />
+              <ProtectedContentWrapper>
+                {children}
+                <UploadDock />
+                <UploadModal />
+              </ProtectedContentWrapper>
             </UploadProvider>
           </PipProvider>
         </AuthProvider>

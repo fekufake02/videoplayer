@@ -83,6 +83,8 @@ interface ISettingsItem {
   lockOnWindowBlur?: boolean;
   blockPlaceholders?: boolean;
   pauseOnTabSwitch?: boolean;
+  muteOnTabSwitch?: boolean;
+  shieldOnTabSwitch?: boolean;
   keyboardShortcuts?: boolean;
   saveWatchHistory: boolean;
   theme: 'dark' | 'light' | 'system';
@@ -515,6 +517,8 @@ let globalSettings: ISettingsItem = {
   lockOnWindowBlur: false,
   blockPlaceholders: false,
   pauseOnTabSwitch: true,
+  muteOnTabSwitch: false,
+  shieldOnTabSwitch: false,
   keyboardShortcuts: true,
   saveWatchHistory: true,
   theme: 'dark',
