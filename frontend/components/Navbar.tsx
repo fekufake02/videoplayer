@@ -3,6 +3,7 @@
 import { Play as VaultMark } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import styles from './Navbar.module.css';
 import { useAuth } from '../context/AuthContext';
 import { useUpload } from '../context/UploadContext';
 import {
@@ -84,9 +85,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         isVisible ? 'translate-y-0' : '-translate-y-full shadow-none'
       }`}
     >
-      <div className="px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3 sm:gap-4">
+      <div className={`${styles.row} h-14 flex items-center justify-between md:px-6 lg:px-8 md:gap-4`}>
         {/* Left: Mobile Menu + Vault Emblem */}
-        <div className="flex items-center gap-3 shrink-0 sm:min-w-[140px]">
+        <div className={`${styles.brand} flex items-center shrink-0 md:gap-3 md:min-w-[140px]`}>
           {onToggleMobileMenu && (
             <button
               onClick={onToggleMobileMenu}
@@ -97,11 +98,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          <Link href="/" className="inline-flex items-center gap-2.5 group shrink-0">
+          <Link href="/" aria-label="My Vault" className="inline-flex items-center gap-2.5 group shrink-0">
             <div className="w-9 h-9 rounded-xl bg-indigo-200 text-indigo-950 font-extrabold inline-flex items-center justify-center text-sm shadow-md shadow-indigo-500/20 group-hover:scale-105 transition-transform tracking-tight shrink-0">
               <VaultMark size={16} fill="currentColor" aria-hidden />
             </div>
-            <span className="font-extrabold text-sm text-white tracking-tight leading-none hidden sm:inline">
+            <span className="font-extrabold text-sm text-white tracking-tight leading-none hidden md:inline">
               My Vault
             </span>
           </Link>
@@ -109,7 +110,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Center: Search Bar with Cmd+K hint - Centered with balanced flex spacing */}
         {onSearchChange !== undefined ? (
-          <div className="flex-1 max-w-lg mx-auto px-2 sm:px-4 hidden md:flex items-center justify-center">
+          <div className="flex-1 min-w-0 max-w-lg mx-auto px-2 sm:px-4 hidden md:flex items-center justify-center">
             <div className="w-full relative flex items-center">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none shrink-0" />
               <input
@@ -131,8 +132,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="flex-1" />
         )}
 
-        {/* Right Controls - Uniform 32px (h-8) height and 1px border for pixel-perfect vertical alignment */}
-        <div className="flex items-center gap-2 shrink-0 sm:min-w-[140px] justify-end">
+        {/* Keep all actions directly accessible, including the emergency lock. */}
+        <div className={`${styles.actions} flex items-center justify-end md:gap-2 md:shrink-0`}>
           {onSearchChange !== undefined && (
             <button
               type="button"
@@ -141,6 +142,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 setTimeout(() => mobileSearchInputRef.current?.focus(), 60);
               }}
               title="Search Library"
+              aria-expanded={mobileSearchOpen}
+              aria-controls={mobileSearchOpen ? 'mobile-library-search' : undefined}
               className={`w-8 h-8 md:hidden inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0 ${
                 mobileSearchOpen || searchQuery
                   ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
@@ -153,10 +156,11 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <button
             onClick={handleUploadClick}
+            aria-label="Upload"
             className="h-8 inline-flex items-center justify-center gap-1.5 px-3 bg-indigo-500 hover:bg-indigo-400 active:scale-95 text-white text-xs font-semibold rounded-lg border border-indigo-400/30 transition-all shadow-sm shadow-indigo-500/20 cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
-            <span className="leading-none hidden sm:inline">Upload</span>
+            <span className="leading-none hidden md:inline">Upload</span>
           </button>
 
           {/* Privacy Toggle */}
@@ -170,7 +174,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <EyeOff className="w-3.5 h-3.5 shrink-0" />
-            <span className="leading-none hidden sm:inline">Privacy</span>
+            <span className="leading-none hidden md:inline">Privacy</span>
           </button>
 
           {/* Panic Lock */}
@@ -180,7 +184,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="h-8 inline-flex items-center justify-center gap-1.5 px-2.5 bg-[#131620] border border-white/[0.08] hover:bg-[#191D29] text-amber-400 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0"
           >
             <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span className="leading-none hidden sm:inline">Lock</span>
+            <span className="leading-none hidden md:inline">Lock</span>
           </button>
 
           {/* Quick Decoy Mode */}
@@ -220,18 +224,20 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="relative flex items-center">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
             <input
+              id="mobile-library-search"
+              aria-label="Search library"
               ref={mobileSearchInputRef}
               type="text"
               placeholder="Search videos by title, tags, or notes..."
               value={searchQuery || ''}
               onChange={(e) => onSearchChange(e.target.value)}
-              className="w-full h-9 pl-9 pr-8 bg-[#131620] border border-white/[0.08] rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/60"
+              className="w-full h-11 pl-9 pr-10 bg-[#131620] border border-white/[0.08] rounded-lg text-base text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/60"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                className="absolute right-2.5 text-slate-400 hover:text-white"
+                className="absolute right-0 grid h-11 w-11 place-items-center text-slate-400 hover:text-white"
                 aria-label="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
