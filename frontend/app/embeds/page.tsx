@@ -550,7 +550,7 @@ export default function EmbedVideosPage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
               <div className="flex items-center bg-[#131620] border border-white/[0.07] rounded-lg p-0.5">
                 <button
                   type="button"
@@ -586,6 +586,7 @@ export default function EmbedVideosPage() {
               <div className="flex items-center gap-1.5 bg-[#131620] border border-white/[0.07] rounded-lg px-2.5 py-1.5 text-xs text-slate-300">
                 <ArrowUpDown className="w-3.5 h-3.5 text-indigo-400" />
                 <select
+                  aria-label="Sort videos"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
                   className="bg-transparent text-slate-200 outline-none cursor-pointer pr-1"

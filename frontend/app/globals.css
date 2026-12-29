@@ -139,11 +139,9 @@ main h1 { text-wrap: balance; overflow-wrap: anywhere; letter-spacing: -.025em; 
   .media-card:hover { background: #191f30; border-color: #909fdd55; box-shadow: 0 8px 22px #0003; }
 }
 @media (pointer: coarse) {
-  #main-navbar button, .media-card button { min-width: 38px; min-height: 38px; }
+  .media-card button { min-width: 38px; min-height: 38px; }
   #main-navbar input[type=text] { font-size: 16px; }
 }
-@media (max-width: 420px) {
-  #main-navbar > div:first-child { padding-inline: 10px; gap: 6px; }
-  #main-navbar > div:first-child > div { gap: 4px; min-width: 0; }
-  #main-navbar button { min-width: 32px; }
+@media (pointer: coarse) and (min-width: 768px) {
+  #main-navbar button { min-width: 38px; min-height: 38px; }
 }

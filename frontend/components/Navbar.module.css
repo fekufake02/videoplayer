@@ -1,0 +1,33 @@
+@media (max-width: 767.98px) {
+  .row {
+    --nav-gap: clamp(2px, calc(5vw - 14px), 8px);
+    padding-inline: clamp(6px, calc(10vw - 26px), 16px);
+  }
+
+  .row, .brand, .actions {
+    gap: var(--nav-gap);
+  }
+
+  .brand > button, .brand > a > div {
+    width: clamp(32px, 10vw, 40px);
+    height: clamp(32px, 10vw, 40px);
+  }
+
+  /* Share the remaining width equally, even when search or decoy is disabled. */
+  .actions {
+    min-width: 0;
+  }
+
+  .actions > button, .actions > a {
+    flex: 1 1 44px;
+    width: 44px;
+    min-width: 0;
+    height: 42px;
+    padding-inline: 0;
+  }
+
+  .actions svg {
+    width: 16px;
+    height: 16px;
+  }
+}
