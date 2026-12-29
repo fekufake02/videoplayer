@@ -545,21 +545,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
   };
 
-  // Always pause playback immediately on tab switch or window minimize
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.hidden) {
-        if (videoRef.current && !videoRef.current.paused) {
-          videoRef.current.pause();
-          setIsPlaying(false);
-        }
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
-
   // Robust Auto-hide Controls after 2.5 seconds (2500ms) of inactivity on both mobile and desktop
   useEffect(() => {
     if (showControls && isPlaying) {

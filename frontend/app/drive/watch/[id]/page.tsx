@@ -68,7 +68,7 @@ export default function DriveWatchPage() {
   const params = useParams();
   const router = useRouter();
   const id = params?.id as string;
-  const { isAuthenticated, isLoading, isPrivacyActive, isLocked, togglePrivacyMode, lockApp } = useAuth();
+  const { isAuthenticated, isLoading, suspendFrames, isPrivacyActive, isLocked, togglePrivacyMode, lockApp } = useAuth();
 
   const [video, setVideo] = useState<IDriveVideo | null>(null);
   const [allVideos, setAllVideos] = useState<IDriveVideo[]>([]);
@@ -1571,7 +1571,7 @@ export default function DriveWatchPage() {
               ref={driveIframeWrapRef}
               className="relative w-full aspect-video bg-black overflow-hidden"
             >
-              {isPrivacyActive || isLocked ? (
+              {suspendFrames || isPrivacyActive || isLocked ? (
                 <div className={styles.gate}>
                   <p>Playback paused while privacy mode or app lock is active.</p>
                 </div>

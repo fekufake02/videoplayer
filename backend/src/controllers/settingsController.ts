@@ -20,6 +20,8 @@ const updateSettingsSchema = z.object({
   lockOnWindowBlur: z.boolean().optional(),
   blockPlaceholders: z.boolean().optional(),
   pauseOnTabSwitch: z.boolean().optional(),
+  muteOnTabSwitch: z.boolean().optional(),
+  shieldOnTabSwitch: z.boolean().optional(),
   keyboardShortcuts: z.boolean().optional(),
   saveWatchHistory: z.boolean().optional(),
   theme: z.enum(['dark', 'light', 'system']).optional(),

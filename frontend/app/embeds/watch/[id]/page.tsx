@@ -84,7 +84,7 @@ function isSamePageUrl(a?: string, b?: string): boolean {
 export default function EmbedWatchPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, suspendFrames, isPrivacyActive } = useAuth();
 
   const [embed, setEmbed] = useState<IEmbedVideo | null>(() => {
     const cached = getEmbedVideosCache();
@@ -242,7 +242,7 @@ export default function EmbedWatchPage() {
     ? embed.embedUrl : embed?.sourceUrl || '';
 
   const frameKey = JSON.stringify([id, embedTargetUrl]);
-  const frameAllowed = allowedFrame === frameKey;
+  const frameAllowed = !suspendFrames && !isPrivacyActive && allowedFrame === frameKey;
   const frameHost = (() => {
     try { return new URL(embedTargetUrl).hostname; }
     catch { return 'the external provider'; }

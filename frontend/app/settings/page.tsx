@@ -66,7 +66,7 @@ export default function SettingsPage() {
   const [autoResume, setAutoResume] = useState<boolean>(true);
   const [autoplay, setAutoplay] = useState<boolean>(false);
   const [saveWatchHistory, setSaveWatchHistory] = useState<boolean>(true);
-  const [pauseOnTabSwitch, setPauseOnTabSwitch] = useState<boolean>(true);
+
 
   // Decoy Mode Settings Local State
   const [decoyEnabled, setDecoyEnabled] = useState<boolean>(decoyConfig?.enabled ?? true);
@@ -114,7 +114,7 @@ export default function SettingsPage() {
       setAutoResume(settings.autoResume ?? true);
       setAutoplay(settings.autoplay ?? false);
       setSaveWatchHistory(settings.saveWatchHistory ?? true);
-      setPauseOnTabSwitch(settings.pauseOnTabSwitch ?? true);
+
     }
   }, [settings]);
 
@@ -182,7 +182,7 @@ export default function SettingsPage() {
         autoResume,
         autoplay,
         saveWatchHistory,
-        pauseOnTabSwitch,
+
       });
       await refreshSettings();
       showSuccessFeedback('Player preferences saved');
@@ -371,6 +371,30 @@ export default function SettingsPage() {
                   </label>
                 </div>
 
+                {([
+                  ['pauseOnTabSwitch', 'Pause on tab switch', 'Pause playback when the tab is hidden. Press Play to resume.', true],
+                  ['muteOnTabSwitch', 'Mute on tab switch', 'Silence background playback and restore your previous mute state when you return.', false],
+                  ['shieldOnTabSwitch', 'Privacy screen on tab switch', 'Cover the screen until you dismiss it. This does not require a password.', false],
+                ] as const).map(([key, label, description, fallback]) => (
+                  <label key={key} className="flex gap-4 items-center justify-between p-3.5 bg-background-secondary rounded-lg border border-border cursor-pointer">
+                    <span>
+                      <span className="block text-xs sm:text-sm font-medium text-text-primary">{label}</span>
+                      <span className="text-xs text-text-secondary">{description}</span>
+                    </span>
+                    <span className="relative inline-flex shrink-0">
+                      <input type="checkbox" className="sr-only peer" aria-label={label}
+                        checked={settings?.[key] ?? fallback}
+                        onChange={e => {
+                          setErrorMsg('');
+                          updateUserSettings({ [key]: e.target.checked }).then(() => showSuccessFeedback())
+                            .catch(() => setErrorMsg('Could not save this setting.'));
+                        }} />
+                      <span className="w-11 h-6 bg-surface-elevated border border-border rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-checked:bg-accent peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform" />
+                    </span>
+                  </label>
+                ))}
+                <p className="text-xs text-text-muted">Pause or mute can reload external players when you return. Locking always stops playback.</p>
+
                 {/* Tab Switch Lock */}
                 <div className="flex items-start justify-between p-4 bg-background-secondary rounded-lg border border-border gap-4">
                   <div className="space-y-1">
@@ -425,7 +449,7 @@ export default function SettingsPage() {
                     </span>
                   </div>
                   <p className="text-xs text-text-secondary">
-                    Automatically lock the application after idle time when no mouse or keyboard activity is registered.
+                    Activity and visible native playback keep the vault open. Background playback and external frames do not reset the timer. New tabs and reloads always start locked.
                   </p>
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
@@ -538,23 +562,6 @@ export default function SettingsPage() {
                       type="checkbox"
                       checked={autoResume}
                       onChange={(e) => setAutoResume(e.target.checked)}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-surface-elevated border border-border rounded-full peer peer-checked:after:translate-x-5 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-text-primary after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-accent peer-checked:border-accent" />
-                  </label>
-                </div>
-
-                {/* Pause on tab switch */}
-                <div className="flex items-center justify-between p-3.5 bg-background-secondary rounded-lg border border-border">
-                  <div>
-                    <span className="text-xs sm:text-sm font-medium text-text-primary block">Pause Audio on Inactive Tab</span>
-                    <span className="text-xs text-text-muted">Mute/pause media playback when switching to other apps or tabs</span>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={pauseOnTabSwitch}
-                      onChange={(e) => setPauseOnTabSwitch(e.target.checked)}
                       className="sr-only peer"
                     />
                     <div className="w-11 h-6 bg-surface-elevated border border-border rounded-full peer peer-checked:after:translate-x-5 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-text-primary after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-accent peer-checked:border-accent" />

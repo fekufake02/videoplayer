@@ -49,6 +49,7 @@ export const PrivacyOverlay: React.FC = () => {
       await login(password);
       setPassword('');
     } catch (err: any) {
+      setPassword('');
       setError(err.message || 'Incorrect master password');
     } finally {
       setIsSubmitting(false);
@@ -159,21 +160,11 @@ export const PrivacyOverlay: React.FC = () => {
 
 export const ProtectedContentWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const pathname = usePathname();
-  const { isLoading, isPrivacyActive, isLocked, isDecoyActive } = useAuth();
+  const { isLoading, isAuthenticated, isPrivacyActive, isLocked, isDecoyActive } = useAuth();
+  if (pathname !== '/login' && (isLoading || !isAuthenticated || isLocked)) return null;
+  if (isDecoyActive) return null;
 
-  const shouldObscure =
-    pathname !== '/login' && (isLoading || isLocked || isPrivacyActive || isDecoyActive);
-
-  return (
-    <div
-      aria-hidden={shouldObscure || undefined}
-      className={
-        shouldObscure
-          ? 'blur-3xl opacity-0 pointer-events-none select-none overflow-hidden h-screen'
-          : 'flex-1 flex flex-col'
-      }
-    >
-      {children}
-    </div>
-  );
+  return <div hidden={isPrivacyActive} className={isPrivacyActive ? 'hidden' : 'flex-1 flex flex-col'}>
+    {children}
+  </div>;
 };

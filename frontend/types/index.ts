@@ -33,6 +33,8 @@ export interface ISettings {
   lockOnWindowBlur?: boolean; // Lock when browser loses focus
   blockPlaceholders?: boolean; // Privacy feature: block all thumbnails and placeholders
   pauseOnTabSwitch?: boolean; // Pause video when switching tabs
+  muteOnTabSwitch?: boolean;
+  shieldOnTabSwitch?: boolean;
   keyboardShortcuts?: boolean; // Enable panic & player hotkeys
   saveWatchHistory: boolean;
   theme: 'dark' | 'light' | 'system';
