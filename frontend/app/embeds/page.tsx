@@ -60,7 +60,6 @@ export default function EmbedVideosPage() {
   const [sortBy, setSortBy] = useState('recentlyAdded');
   const [filterMode, setFilterMode] = useState<'all' | 'favorites'>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
   // Edit embed modal
@@ -429,8 +428,6 @@ export default function EmbedVideosPage() {
             }
             router.push(`/?section=${encodeURIComponent(sec)}`);
           }}
-          isCollapsed={isSidebarCollapsed}
-          onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
           isMobileDrawerOpen={isMobileDrawerOpen}
           onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
           counts={{ embeds: embeds.length }}

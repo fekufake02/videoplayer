@@ -35,3 +35,61 @@
   .bar a { flex: 1; justify-content: center; padding: 0 3px; font-size: 13px; gap: 5px; }
   .bar button { padding: 0; }
 }
+
+.strip {
+  margin-top: 12px;
+  padding: 14px 18px;
+  background: linear-gradient(105deg, #222442, #151a29 72%);
+  border: 1px solid #ffffff14;
+  border-radius: 16px;
+}
+.strip .feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 22%) auto;
+  grid-template-areas: "label progress actions" "title time actions";
+  column-gap: 22px;
+  row-gap: 4px;
+  align-items: center;
+}
+.strip .kicker { grid-area: label; font-size: 10px; letter-spacing: .09em; }
+.strip h2 {
+  grid-area: title; display: block; margin: 0; font-size: 16px; line-height: 1.35;
+  letter-spacing: -.015em; white-space: nowrap; text-overflow: ellipsis;
+}
+.strip progress { grid-area: progress; height: 4px; }
+.strip small { grid-area: time; margin: 0; font-size: 12px; }
+.actions { display: flex; align-items: center; gap: 8px; }
+.strip .actions { grid-area: actions; }
+.strip a { margin: 0; padding: 0 16px; }
+.actions button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 0 12px; border-radius: 24px; font-size: 13px;
+  color: #cbd3ec; background: #ffffff08; border: 1px solid #ffffff1f;
+}
+.actions button:hover, .actions button[aria-expanded=true] { color: white; background: #ffffff14; }
+.actions button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.strip .queue { margin-top: 12px; border-top: 1px solid #ffffff14; padding-top: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .actions button svg:last-child { transition: transform 160ms ease; }
+}
+@container overview (max-width: 640px) {
+  .strip { padding: 12px; }
+  .strip .feature {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "label actions" "title actions" "progress actions" "time actions";
+    column-gap: 12px;
+  }
+  .strip h2 { font-size: 15px; }
+  .strip a { padding: 0 12px; font-size: 13px; }
+  .actions button { padding: 0 8px; }
+}
+@container overview (max-width: 460px) {
+  .strip .feature {
+    grid-template-areas: "label time" "title title" "progress progress" "actions actions";
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  .strip .kicker { letter-spacing: .04em; }
+  .strip small { font-size: 11px; }
+  .strip progress { max-width: none; margin: 3px 0 6px; }
+  .strip a { flex: 1; justify-content: center; }
+}

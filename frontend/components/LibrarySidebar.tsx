@@ -56,8 +56,6 @@ export interface LibrarySidebarCounts {
 interface LibrarySidebarProps {
   activeSection?: LibraryNavSection;
   onSelectSection?: (section: LibraryNavSection) => void;
-  isCollapsed?: boolean;
-  onToggleCollapse?: () => void;
   isMobileDrawerOpen?: boolean;
   onCloseMobileDrawer?: () => void;
   counts?: LibrarySidebarCounts;
@@ -66,8 +64,6 @@ interface LibrarySidebarProps {
 export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   activeSection = 'home',
   onSelectSection,
-  isCollapsed: propIsCollapsed,
-  onToggleCollapse: propOnToggleCollapse,
   isMobileDrawerOpen = false,
   onCloseMobileDrawer,
   counts = {},
@@ -77,33 +73,39 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   const isEmbedsPage = pathname.startsWith('/embeds');
   const isSettingsPage = pathname.startsWith('/settings');
 
-  // Persisted collapse state on desktop (hydration-safe)
-  const [internalCollapsed, setInternalCollapsed] = useState<boolean>(
-    propIsCollapsed !== undefined ? propIsCollapsed : false
-  );
-
+  const [collapsed, setCollapsed] = useState(getStoredSidebarCollapsed);
+  const [tooltip, setTooltip] = useState<{ label: string; top: number } | null>(null);
   const [collectionsCount, setCollectionsCount] = useState<number>(0);
   const [playlistsCount, setPlaylistsCount] = useState<number>(0);
 
-  useEffect(() => {
-    if (propIsCollapsed !== undefined) {
-      setInternalCollapsed(propIsCollapsed);
-    } else {
-      setInternalCollapsed(getStoredSidebarCollapsed());
-    }
-  }, [propIsCollapsed]);
-
-  const isCollapsed = propIsCollapsed !== undefined ? propIsCollapsed : internalCollapsed;
-
   const toggleCollapse = () => {
-    if (propOnToggleCollapse) {
-      propOnToggleCollapse();
-    } else {
-      const next = !internalCollapsed;
-      setInternalCollapsed(next);
-      setStoredSidebarCollapsed(next);
-    }
+    setTooltip(null);
+    setStoredSidebarCollapsed(!collapsed);
+    setCollapsed(!collapsed);
   };
+
+  const showLabel = (sidebar: HTMLElement, target: EventTarget | null) => {
+    if (!collapsed || !(target instanceof Element)) return;
+    const item = target.closest('a[aria-label], button[aria-label]');
+    const label = item?.getAttribute('aria-label');
+    if (!item || !label) return setTooltip(null);
+    const rail = sidebar.getBoundingClientRect();
+    const rect = item.getBoundingClientRect();
+    const top = Math.min(rail.height - 20, Math.max(20, rect.top - rail.top + rect.height / 2));
+    setTooltip({ label, top });
+  };
+
+  useEffect(() => {
+    if (!tooltip) return;
+    const dismiss = () => setTooltip(null);
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') dismiss(); };
+    window.addEventListener('resize', dismiss);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [tooltip]);
 
   // Listen for collection/playlist updates to refresh counts live
   useEffect(() => {
@@ -154,18 +156,9 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
         : 'text-[#A1A6B5] hover:text-[#F4F5FA] hover:bg-[#191D29]'
     }`;
 
-  const renderTooltip = (text: string) => {
-    if (!isCollapsed) return null;
-    return (
-      <div className="absolute left-[calc(100%+10px)] px-2.5 py-1 bg-[#191D29] text-[#F4F5FA] text-xs rounded-md shadow-xl border border-white/10 opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity duration-150 z-50 whitespace-nowrap">
-        {text}
-      </div>
-    );
-  };
-
-  const renderNavContent = () => (
-    <div className="flex flex-col h-full justify-between select-none py-0.5 overflow-hidden">
-      <div className="space-y-2.5">
+  const renderNavContent = (isCollapsed: boolean) => (
+    <div className="flex flex-col h-full min-h-0 justify-between select-none py-0.5">
+      <div className="space-y-2.5 min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {/* Main Section */}
         <div className="space-y-0.5">
           {!isCollapsed && (
@@ -187,7 +180,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 )}
               </div>
             )}
-            {renderTooltip('All Videos')}
           </button>
 
           <button
@@ -206,7 +198,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 )}
               </div>
             )}
-            {renderTooltip('Continue Watching')}
           </button>
 
           <button
@@ -216,7 +207,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
           >
             <Sparkles className="w-[18px] h-[18px] shrink-0" />
             {!isCollapsed && <span>Recently Added</span>}
-            {renderTooltip('Recently Added')}
           </button>
 
           <button
@@ -226,7 +216,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
           >
             <Clock className="w-[18px] h-[18px] shrink-0" />
             {!isCollapsed && <span>Recently Watched</span>}
-            {renderTooltip('Recently Watched')}
           </button>
 
           <button
@@ -243,7 +232,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 )}
               </div>
             )}
-            {renderTooltip('Liked Videos')}
           </button>
         </div>
 
@@ -266,7 +254,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 <span className="text-xs font-mono text-[#73798B] tabular-nums">{collectionsCount}</span>
               </div>
             )}
-            {renderTooltip('Collections')}
           </button>
 
           <button
@@ -281,7 +268,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 <span className="text-xs font-mono text-[#73798B] tabular-nums">{playlistsCount}</span>
               </div>
             )}
-            {renderTooltip('Playlists')}
           </button>
         </div>
 
@@ -308,7 +294,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/10 text-amber-400 font-mono font-medium">B2</span>
               </div>
             )}
-            {renderTooltip('Vault Storage (B2)')}
           </Link>
 
           <Link
@@ -327,7 +312,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono font-medium">Synced</span>
               </div>
             )}
-            {renderTooltip('Google Drive')}
           </Link>
 
           <Link
@@ -350,7 +334,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 )}
               </div>
             )}
-            {renderTooltip('Embed Videos')}
           </Link>
         </div>
 
@@ -372,18 +355,17 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
           >
             <Settings className="w-[18px] h-[18px] shrink-0" />
             {!isCollapsed && <span>Settings & Privacy</span>}
-            {renderTooltip('Settings & Privacy')}
           </Link>
         </div>
       </div>
 
       {/* Collapse Toggle Footer on Desktop */}
-      <div className="pt-3 border-t border-white/[0.06] hidden lg:block">
+      <div className="shrink-0 pt-3 border-t border-white/[0.06] hidden lg:block">
         <button
           onClick={toggleCollapse}
           className="w-full flex items-center justify-center p-2 rounded-[9px] text-[#A1A6B5] hover:text-[#F4F5FA] hover:bg-[#191D29] transition-colors focus-visible:outline-accent"
           aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!isCollapsed}
         >
           {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
         </button>
@@ -395,11 +377,29 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
     <>
       {/* Desktop Fixed Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col bg-[#0C0E15] border-r border-white/[0.06] p-2.5 transition-all duration-200 shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] max-h-[calc(100vh-3.5rem)] overflow-hidden z-30 ${
-          isCollapsed ? 'w-[72px]' : 'w-[240px]'
+        aria-label="Library navigation"
+        onMouseOver={event => showLabel(event.currentTarget, event.target)}
+        onMouseLeave={() => setTooltip(null)}
+        onFocus={event => showLabel(event.currentTarget, event.target)}
+        onBlur={() => setTooltip(null)}
+        onScrollCapture={event => {
+          const focus = document.activeElement;
+          if (focus && event.target instanceof Element && event.target.contains(focus)) {
+            showLabel(event.currentTarget, focus);
+          } else setTooltip(null);
+        }}
+        onClick={() => setTooltip(null)}
+        className={`hidden lg:flex flex-col bg-[#0C0E15] border-r border-white/[0.06] p-2.5 motion-safe:transition-[width] duration-200 shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] max-h-[calc(100vh-3.5rem)] z-30 ${
+          collapsed ? 'w-[72px] [&_.group]:justify-center' : 'w-[240px]'
         }`}
       >
-        {renderNavContent()}
+        {renderNavContent(collapsed)}
+        {collapsed && tooltip && (
+          <span role="tooltip" style={{ top: tooltip.top }}
+            className="pointer-events-none absolute left-[calc(100%+8px)] -translate-y-1/2 whitespace-nowrap rounded-lg border border-white/10 bg-[#22283b] px-3 py-2 text-xs font-medium text-white shadow-xl">
+            {tooltip.label}
+          </span>
+        )}
       </aside>
 
       {/* Mobile Drawer (When Open) */}
@@ -428,7 +428,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-                {renderNavContent()}
+                {renderNavContent(false)}
               </div>
             </div>
           </div>
