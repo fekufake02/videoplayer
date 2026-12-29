@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Cloud, Film, Globe, History, Play, RotateCcw } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, ListVideo, Cloud, Film, Globe, History, Play, RotateCcw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { clock, historyKey, HistoryMap, Library, readHistory, resumable } from '../lib/watchHistory';
 import type { Media } from '../lib/suggestions';
@@ -20,6 +20,8 @@ export function LibraryOverview({ source, videos, section = 'home' }: {
   const { user, settings, isLocked, isPrivacyActive } = useAuth();
   const [recent, setRecent] = useState<HistoryMap>({});
   const [showAll, setShowAll] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const queueId = React.useId();
   const [index, setIndex] = useState(0);
   const owner = user?.id || '';
   const enabled = !!settings?.saveWatchHistory && !isLocked && !isPrivacyActive;
@@ -30,7 +32,7 @@ export function LibraryOverview({ source, videos, section = 'home' }: {
     window.addEventListener('pageshow', update);
     return () => { window.removeEventListener('storage', update); window.removeEventListener('pageshow', update); };
   }, [owner, enabled]);
-  useEffect(() => { setIndex(0); setShowAll(false); }, [source, section]);
+  useEffect(() => { setIndex(0); setShowAll(false); setExpanded(false); }, [source, section]);
   const watched = section === 'watched' || (section !== 'continue' && showAll);
   const seen = new Set<string>();
   const rows = enabled ? videos.flatMap(video => {
@@ -49,6 +51,8 @@ export function LibraryOverview({ source, videos, section = 'home' }: {
   const active = rows[index] || rows[0];
   const page = pages[source];
   const showTabs = section === 'home' || section === 'vault';
+  const compact = showTabs && !watched;
+  const open = !compact || expanded;
   return (
     <section className={styles.overview} aria-label="Library overview">
       <div className={styles.bar}>
@@ -63,20 +67,29 @@ export function LibraryOverview({ source, videos, section = 'home' }: {
           <History size={16} />{watched ? 'Continue watching' : 'Watch history'}
         </button>}
       </div>
-      {active ? <div className={styles.hero}>
+      {active ? <div className={compact ? styles.strip : styles.hero}>
         <div className={styles.feature}>
           <div className={styles.kicker}>{watched ? 'Recently watched' : 'Continue watching'}</div>
-          <h2>{active.video.title || 'Untitled video'}</h2>
+          <h2 title={active.video.title}>{active.video.title || 'Untitled video'}</h2>
           {active.duration > 0 && <>
             <progress max={active.duration} value={active.position} aria-label="Playback position" />
-            <small>{clock(active.position)} of {clock(active.duration)} · {active.resume ? clock(Math.ceil(active.duration - active.position)) + ' left' : 'Watched'}</small>
+            <small>{!compact && `${clock(active.position)} of ${clock(active.duration)} · `}{active.resume ? clock(Math.ceil(active.duration - active.position)) + ' left' : 'Watched'}</small>
           </>}
-          <Link href={page.watch + encodeURIComponent(active.video._id)} prefetch={false}>
-            {active.resume && settings?.autoResume !== false ? <Play fill="currentColor" size={16} /> : <RotateCcw size={16} />}
-            {active.resume && settings?.autoResume !== false ? 'Resume' : 'Play'}
-          </Link>
+          <div className={styles.actions}>
+            <Link href={page.watch + encodeURIComponent(active.video._id)} prefetch={false}>
+              {active.resume && settings?.autoResume !== false ? <Play fill="currentColor" size={16} /> : <RotateCcw size={16} />}
+              {active.resume && settings?.autoResume !== false ? 'Resume' : 'Play'}
+            </Link>
+            {compact && rows.length > 1 && (
+              <button type="button" aria-expanded={expanded} aria-controls={queueId}
+                aria-label={expanded ? 'Hide continue watching list' : 'Show continue watching list'}
+                onClick={() => setExpanded(value => !value)}>
+                <ListVideo size={17} />{Math.min(rows.length, 12)}<ChevronDown size={14} />
+              </button>
+            )}
+          </div>
         </div>
-        {rows.length > 1 && <div className={styles.queue}>
+        {rows.length > 1 && <div id={queueId} hidden={!open} className={styles.queue}>
           {rows.slice(0, 12).map((row, i) => (
             <button key={row.video._id} type="button" aria-pressed={active === row} onClick={() => setIndex(i)}>
               <span>{String(i+1).padStart(2,'0')}</span><strong>{row.video.title}</strong>

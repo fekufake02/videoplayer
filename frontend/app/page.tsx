@@ -33,7 +33,6 @@ export default function LibraryHomePage() {
   const { openUploadModal } = useUpload();
 
   const [activeNavSection, setActiveNavSection] = useState<LibraryNavSection>('home');
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
   const [collections, setCollections] = useState<ICollection[]>([]);
@@ -329,8 +328,6 @@ export default function LibraryHomePage() {
         <LibrarySidebar
           activeSection={activeNavSection}
           onSelectSection={handleSelectNavSection}
-          isCollapsed={isSidebarCollapsed}
-          onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
           isMobileDrawerOpen={isMobileDrawerOpen}
           onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
           counts={{
