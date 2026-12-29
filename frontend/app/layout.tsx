@@ -48,6 +48,7 @@ export default function RootLayout({
               <DecoyInterfaceWrapper />
               <ProtectedContentWrapper>
                 {children}
+                <div id="player-sheet-root" />
                 <UploadDock />
                 <UploadModal />
               </ProtectedContentWrapper>

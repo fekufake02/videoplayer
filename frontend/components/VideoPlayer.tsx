@@ -3,6 +3,7 @@
 import styles from '@/components/Playback.module.css';
 import { recoveryBudget } from '@/lib/playback';
 
+import { useFullscreenSwipes } from '@/hooks/useMobilePlayer';
 import { useViewing } from '@/hooks/useViewing';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
@@ -415,6 +416,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   // Zoom & Pan State (1.0x to 4.0x / 100% to 400%)
   const [zoomScale, setZoomScale] = useState(1.0);
+  const swipe = useFullscreenSwipes(videoRef, isFullscreen && zoomScale <= 1.05, setVolume, setIsMuted);
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
@@ -1136,7 +1138,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     } else {
       const el = containerRef.current as any;
       if (el.requestFullscreen) {
-        el.requestFullscreen().catch(() => {});
+        el.requestFullscreen().catch(() => setIsFullscreen(false));
       } else if (el.webkitRequestFullscreen) {
         el.webkitRequestFullscreen();
       } else if (el.mozRequestFullScreen) {
@@ -1596,6 +1598,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           <video
             ref={videoRef}
             src={engineMode === 'native' ? effectiveNativeSrc : undefined}
+            style={swipe.style}
             poster={resolvedThumbnail}
             preload="auto"
             muted={isMuted}
@@ -1676,7 +1679,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       {/* Invisible Touch/Click Layer for gestures & tap-to-toggle */}
       <div
-        className="absolute inset-0 z-10 cursor-pointer"
+        {...swipe.events}
+        className={`${styles.surface} absolute inset-0 z-10 cursor-pointer`}
         onClick={e => { if (!isDraggingRef.current && !pinchStartRef.current) viewing.click(e, togglePlay, skip, skipInterval); }}
       />
 
@@ -1750,6 +1754,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       {/* Double Tap Seek Feedback Ripple Animations */}
       {viewing.overlay}
+      {swipe.feedback}
 
       {/* Center Buffering Spinner (only when playing and buffering, never over error modal) */}
       {isWaiting && isPlaying && !hasPlaybackError && (
@@ -1850,9 +1855,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         }`}
       >
         {/* Top Header Row (Compact & refined for mobile) */}
-        <div className="flex items-center justify-between gap-1.5 sm:gap-2 pointer-events-auto">
+        <div className={`${styles.topRow} flex items-center justify-between gap-1.5 sm:gap-2`}>
           <Link
-            href="/"
+            href="/" aria-label="Back to library"
             onClick={(e) => e.stopPropagation()}
             className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-xl bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 flex items-center gap-1 text-[11px] sm:text-xs font-semibold backdrop-blur-md active:scale-95 shadow-md shrink-0 cursor-pointer"
           >

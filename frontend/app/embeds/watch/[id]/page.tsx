@@ -3,6 +3,7 @@
 import styles from '@/components/Playback.module.css';
 import { recoveryBudget, seekTarget, previewSources, officialFrame } from '@/lib/playback';
 
+import { useFullscreenSwipes, useCompactPlayer } from '@/hooks/useMobilePlayer';
 import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Link from 'next/link';
@@ -148,12 +149,14 @@ export default function EmbedWatchPage() {
   const [bufferedPercent, setBufferedPercent] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const swipe = useFullscreenSwipes(videoRef, isFullscreen, setVolume, setIsMuted);
   const [previewError, setPreviewError] = useState('');
   const [showControls, setShowControls] = useState(true);
   const [hoverSeekInfo, setHoverSeekInfo] = useState<{ time: number; pct: number } | null>(null);
   const [skipFlash, setSkipFlash] = useState<string | null>(null);
   const [hlsLevels, setHlsLevels] = useState<{ index: number; label: string }[]>([]);
   const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1);
+  const compact = useCompactPlayer();
   const [showQualityMenu, setShowQualityMenu] = useState(false);
   const [pipSupported, setPipSupported] = useState(false);
 
@@ -754,7 +757,8 @@ export default function EmbedWatchPage() {
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     } else {
-      targetEl.requestFullscreen?.().catch(() => {});
+      if (targetEl.requestFullscreen) targetEl.requestFullscreen().catch(() => {});
+      else (videoRef.current as HTMLVideoElement & { webkitEnterFullscreen?: () => void })?.webkitEnterFullscreen?.();
     }
   };
 
@@ -1378,7 +1382,7 @@ export default function EmbedWatchPage() {
               if (isPlaying && !showQualityMenu) setShowControls(false);
             }}
             onTouchStart={() => revealControls()}
-            className={`${
+            className={`${styles.stage} ${
               isFullscreen
                 ? 'relative w-screen h-screen bg-black overflow-hidden select-none'
                 : 'relative w-full aspect-video max-h-[75vh] bg-black rounded-xl overflow-hidden border border-white/[0.08] shadow-2xl select-none'
@@ -1395,6 +1399,8 @@ export default function EmbedWatchPage() {
               }
               playsInline
               preload="metadata"
+              {...swipe.events}
+              style={swipe.style}
               onClick={e => viewing.click(e, togglePlay, skipSeconds, 10, toggleFullscreen)}
               onLoadedMetadata={() => {
                 if (videoRef.current) {
@@ -1444,7 +1450,7 @@ export default function EmbedWatchPage() {
                 if (event.currentTarget !== videoRef.current || event.currentTarget.error?.code === 1) return;
                 failDirectRef.current();
               }}
-              className="absolute inset-0 w-full h-full object-contain object-center cursor-pointer block"
+              className={`${styles.surface} absolute inset-0 w-full h-full object-contain object-center cursor-pointer block`}
             />
 
             {/* Skip Flash Feedback Pill */}
@@ -1455,13 +1461,14 @@ export default function EmbedWatchPage() {
             )}
 
             {viewing.overlay}
+            {swipe.feedback}
             {/* Centered Play Button Overlay when paused */}
             {!isPlaying && !isBuffering && !previewError && (
               <button
                 type="button"
                 onClick={togglePlay}
                 aria-label="Play video"
-                className="absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-10 rounded-full cursor-pointer"
+                className={`${styles.centerControl} absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-10 rounded-full cursor-pointer`}
               >
                 <div className="w-16 h-16 rounded-full bg-indigo-500/95 hover:bg-indigo-400 text-white flex items-center justify-center shadow-2xl ring-4 ring-white/15 transition-transform hover:scale-105">
                   <Play className="w-7 h-7 fill-current translate-x-0.5" />
@@ -1606,7 +1613,7 @@ export default function EmbedWatchPage() {
                 <div className="flex items-center gap-1 sm:gap-2">
                   <button
                     type="button"
-                    onClick={togglePlay}
+                    data-play="" onClick={togglePlay}
                     className="p-1.5 text-white hover:text-indigo-300 cursor-pointer"
                     aria-label={isPlaying ? 'Pause' : 'Play'}
                   >
@@ -1639,6 +1646,26 @@ export default function EmbedWatchPage() {
                 </div>
 
                 <div className="flex items-center gap-1.5 sm:gap-2 relative">
+                  {compact ? (
+                    <>
+                      {hlsLevels.length > 1 && (
+                        <select aria-label="Video quality" className={styles.picker} value={selectedHlsLevel}
+                          onChange={event => handleSelectHlsLevel(Number(event.target.value))}>
+                          <option value={-1}>Auto</option>
+                          {hlsLevels.map(level => <option key={level.index} value={level.index}>{level.label}</option>)}
+                        </select>
+                      )}
+                      <select aria-label="Playback speed" className={styles.picker} value={playbackSpeed}
+                        onChange={event => {
+                          const speed = Number(event.target.value);
+                          setPlaybackSpeed(speed);
+                          if (videoRef.current) videoRef.current.playbackRate = speed;
+                        }}>
+                        {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(speed =>
+                          <option key={speed} value={speed}>{speed}x</option>)}
+                      </select>
+                    </>
+                  ) : <>
                   {hlsLevels.length > 1 && (
                     <div className="relative">
                       <button
@@ -1690,6 +1717,7 @@ export default function EmbedWatchPage() {
                   >
                     {playbackSpeed}x
                   </button>
+                  </>}
 
                   {pipSupported && (
                     <button

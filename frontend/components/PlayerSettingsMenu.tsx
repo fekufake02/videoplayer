@@ -1,5 +1,8 @@
 'use client';
 
+import { createPortal } from 'react-dom';
+import { useCompactPlayer } from '../hooks/useMobilePlayer';
+import styles from './Playback.module.css';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
@@ -145,6 +148,23 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
   const [customTimerMinutes, setCustomTimerMinutes] = useState<string>('');
   const panelRef = useRef<HTMLDivElement | null>(null);
 
+  const compact = useCompactPlayer();
+  const [host, setHost] = useState<Element | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !compact) return;
+    const sync = () => setHost(document.fullscreenElement || document.getElementById('player-sheet-root'));
+    sync();
+    document.addEventListener('fullscreenchange', sync);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('fullscreenchange', sync);
+      document.body.style.overflow = previous;
+      setHost(null);
+    };
+  }, [compact, isOpen]);
+
   // Reset to main menu when opening
   useEffect(() => {
     if (isOpen) {
@@ -189,18 +209,15 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
     }
   };
 
-  return (
+  const menu = (
     <>
-      {/* Mobile Dimmed Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/60 z-50 sm:hidden transition-opacity"
-        onClick={onClose}
-      />
-
-      {/* Menu Container: Floating Popover on Desktop (320px), Bottom Sheet on Mobile */}
+      {compact && <div className="fixed inset-0 bg-black/60 z-[90]" onClick={onClose} />}
       <div
         ref={panelRef}
-        className="fixed sm:absolute bottom-0 sm:bottom-14 right-0 sm:right-3 w-full sm:w-[320px] max-h-[85vh] sm:max-h-[520px] overflow-y-auto bg-[#151925] border-t sm:border border-white/[0.09] rounded-t-[24px] sm:rounded-2xl shadow-[0_16px_50px_rgba(0,0,0,0.45)] z-50 text-[#F4F5FA] select-none flex flex-col font-sans animate-fade-in"
+        role="dialog"
+        aria-label="Playback settings"
+        onClick={event => event.stopPropagation()}
+        className={`${compact ? styles.sheet : 'absolute bottom-14 right-3 w-[320px] max-h-[520px] rounded-2xl z-50'} overflow-hidden bg-[#151925] border border-white/[0.09] shadow-2xl text-[#F4F5FA] select-none flex flex-col font-sans animate-fade-in`}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#191D29]/70 shrink-0">
@@ -250,7 +267,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-2 divide-y divide-white/[0.06] text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 divide-y divide-white/[0.06] text-xs">
           {currentMenu === 'main' && (
             <>
               {/* PLAYBACK */}
@@ -897,4 +914,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
       </div>
     </>
   );
+  // Escape the player's overflow clipping while keeping the sheet inside
+  // the protected content or the browser's active fullscreen element.
+  return compact && host ? createPortal(menu, host) : menu;
 };
