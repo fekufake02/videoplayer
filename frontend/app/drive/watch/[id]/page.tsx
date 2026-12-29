@@ -1,7 +1,7 @@
 'use client';
 
 import styles from '@/components/Playback.module.css';
-import { recoveryBudget, driveDownloadUrl, driveSources, nativeDriveSources, drivePreviewUrl } from '@/lib/playback';
+import { recoveryBudget, driveDownloadUrl, driveSources, drivePreviewUrl } from '@/lib/playback';
 
 import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -145,7 +145,12 @@ export default function DriveWatchPage() {
   const { startFloatingPip } = usePip();
 
   const [sourceIndex, setSourceIndex] = useState(0);
-  const sources = useMemo(() => video ? nativeDriveSources(video, process.env.NEXT_PUBLIC_GOOGLE_DRIVE_API_KEY) : [], [video]);
+  const localInput = useRef<HTMLInputElement>(null);
+  const [localCopy, setLocalCopy] = useState('');
+  useEffect(() => () => {
+    if (localCopy) URL.revokeObjectURL(localCopy);
+  }, [localCopy]);
+  const sources = useMemo(() => localCopy ? [localCopy] : video ? driveSources(video) : [], [video, localCopy]);
   const streamSrc = sources[sourceIndex] || sources[0] || '';
 
   const detectDriveEngine = useCallback(
@@ -214,6 +219,7 @@ export default function DriveWatchPage() {
     setEmbedTimedOut(false);
     setEmbedKey(0);
     setApprovedPreview('');
+    setLocalCopy('');
     setStreamNonce(0);
     setSourceIndex(0);
     pendingSeekRef.current = null;
@@ -576,6 +582,7 @@ export default function DriveWatchPage() {
       setNativeError('');
 
       if (targetPlayer === 'embed') {
+        setLocalCopy('');
         destroyStreamEngines();
         setEmbedLoaded(false);
         setEmbedKey((k) => k + 1);
@@ -847,6 +854,12 @@ export default function DriveWatchPage() {
 
     const resumeAt = currentTimeRef.current || el?.currentTime || 0;
 
+    if (localCopy) {
+      setIsPlaying(false);
+      setIsBuffering(false);
+      setNativeError('This copy could not be decoded. Choose another copy of this video or use Drive Preview.');
+      return;
+    }
     if (engineMode === 'native' && sources[sourceIndex + 1]) {
       if (resumeAt > 0) pendingSeekRef.current = resumeAt;
       pendingPlayAfterLoadRef.current ||= isPlaying;
@@ -894,7 +907,7 @@ export default function DriveWatchPage() {
           : 'Drive stream interrupted. Retry stream or switch to Google Drive Preview.'
       );
     }
-  }, [sources, sourceIndex, video?.originalFilename, video?.mimeType, engineMode, playbackPreference, isPlaying, handleSwitchPlayer]);
+  }, [localCopy, sources, sourceIndex, video?.originalFilename, video?.mimeType, engineMode, playbackPreference, isPlaying, handleSwitchPlayer]);
 
   // A pending initial response never reaches the existing post-play stall handler.
   useEffect(() => {
@@ -1374,6 +1387,13 @@ export default function DriveWatchPage() {
     }
   };
 
+  const chooseCopy = (
+    <button type="button" onClick={() => localInput.current?.click()}
+      className="px-3 py-2 rounded-lg bg-indigo-500 text-white text-xs font-semibold hover:bg-indigo-400">
+      Play a local copy
+    </button>
+  );
+
   const handleDownload = async () => {
     if (!video) return;
     setIsDownloading(true);
@@ -1448,6 +1468,18 @@ export default function DriveWatchPage() {
     <div className="min-h-screen flex flex-col bg-[#090A0F] text-[#F4F5F8] font-sans">
       <Navbar />
 
+      <input hidden ref={localInput} type="file" accept="video/*,.mkv,.m4v,.mov,.webm"
+        aria-label="Choose a local copy of this Drive video"
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (!file || isPrivacyActive || isLocked) return;
+          handleSwitchPlayer('native', 'Playing a local copy on this device');
+          setLocalCopy(URL.createObjectURL(file));
+          setEngineMode('native');
+          handleRetryNativeStream();
+        }} />
+
       {/* Switch Player Toast Notification */}
       {switchToast && (
         <div className="fixed bottom-6 right-6 z-50 p-3.5 bg-[#191D29] border border-indigo-500/40 text-indigo-300 rounded-xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-fade-in">
@@ -1477,7 +1509,7 @@ export default function DriveWatchPage() {
             >
               <Cloud className="w-3.5 h-3.5 text-indigo-400" />
               <span>
-                {activePlayer === 'native' ? 'Native Drive Player' : 'Google Drive Preview'}
+                {activePlayer === 'native' ? (localCopy ? 'Local copy' : 'Native Drive Player') : 'Google Drive Preview'}
               </span>
               <span className="text-[10px] text-slate-400">({playbackPreference})</span>
             </button>
@@ -1606,13 +1638,14 @@ export default function DriveWatchPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSwitchPlayer('native', 'Switched to Native Drive Player')}
+                  onClick={() => handlePreferenceChange('native')}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#131620] hover:bg-[#191D29] text-slate-200 border border-white/[0.08] text-[11px] font-medium cursor-pointer"
                   title="Try direct Native HTML5 Player"
                 >
                   <Cloud className="w-3 h-3 text-indigo-400" />
                   <span>Try Native Player</span>
                 </button>
+                {!isPrivacyActive && !isLocked && chooseCopy}
               </div>
               <span className="text-[11px] text-slate-400 hidden sm:inline">
                 Pause at any moment &amp; click <strong className="text-slate-200 font-medium">Grab Tab</strong> to save that exact frame
@@ -1676,8 +1709,8 @@ export default function DriveWatchPage() {
             {/* Native Playback Error / Recovery Overlay */}
             {viewing.overlay}
             {nativeError && (
-              <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-6 text-center animate-fade-in">
-                <div className="max-w-md w-full bg-[#131620] border border-amber-500/30 rounded-2xl p-6 shadow-2xl space-y-4">
+              <div className="absolute inset-0 z-50 flex flex-col items-center overflow-y-auto bg-black/90 p-2 sm:p-6 text-center animate-fade-in">
+                <div className="my-auto max-w-md w-full bg-[#131620] border border-amber-500/30 rounded-2xl p-3 sm:p-6 shadow-2xl space-y-2">
                   <div className="w-11 h-11 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto">
                     <AlertCircle className="w-5 h-5 text-amber-400" />
                   </div>
@@ -1710,6 +1743,7 @@ export default function DriveWatchPage() {
                       <Download className="w-3.5 h-3.5 text-slate-400" />
                       <span>Download</span>
                     </button>
+                    {!isPrivacyActive && !isLocked && chooseCopy}
                   </div>
                 </div>
               </div>

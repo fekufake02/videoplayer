@@ -161,13 +161,13 @@ export class DriveService {
       if (response.ok) {
         const html = await response.text();
 
-        // Extract entry blocks: id="entry-([a-zA-Z0-9_-]+)" with thumbnail and title
-        const entryRegex = /id="entry-([a-zA-Z0-9_-]{20,})"[\s\S]*?<div class="flip-entry-thumb"><img src="([^"]+)"[\s\S]*?<div class="flip-entry-title">([^<]+)<\/div>/gi;
-        let match;
-        while ((match = entryRegex.exec(html)) !== null) {
-          const fileId = match[1];
-          const rawTitle = match[3].trim();
-          const fileLink = match[0].match(/href="(https:\/\/drive\.google\.com\/[^"]+)"/i)?.[1];
+        // Parse each item independently. A missing thumbnail must never pair
+        // one item's ID with the following item's title or resource key.
+        for (const entry of html.split(/\bid=["']entry-/i).slice(1)) {
+          const fileId = entry.match(/^([\w-]{15,})["']/)?.[1];
+          const rawTitle = entry.match(/class=["'][^"']*\bflip-entry-title\b[^"']*["'][^>]*>([^<]+)/i)?.[1]?.trim();
+          if (!fileId || !rawTitle) continue;
+          const fileLink = entry.match(/href=["'](https:\/\/drive\.google\.com\/[^"']+)["']/i)?.[1];
           const key = fileLink?.includes('/d/' + fileId + '/') ? resourceKey(fileLink) : '';
 
           if (this.isVideoFile(rawTitle) && !seenIds.has(fileId)) {

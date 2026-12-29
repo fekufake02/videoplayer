@@ -85,22 +85,6 @@ export function driveSources(video: Parameters<typeof driveDownloadUrl>[0]): str
   return [primary.href, alternate.href];
 }
 
-// Only for the Drive player. Never persist the browser key in synced records,
-// downloads, shared links or the Google preview iframe.
-export function nativeDriveSources(video: Parameters<typeof driveSources>[0], browserKey?: string) {
-  const downloads = driveSources(video);
-  const key = browserKey?.trim();
-  if (!key || downloads.length === 1 || !/^[\w-]+$/.test(video.driveFileId)) return downloads;
-
-  // A video element sends Range requests directly to Google. The web download
-  // endpoints below can return an HTML interstitial instead of video bytes.
-  const media = new URL('https://www.googleapis.com/drive/v3/files/' + video.driveFileId);
-  media.searchParams.set('alt', 'media');
-  media.searchParams.set('supportsAllDrives', 'true');
-  media.searchParams.set('key', key);
-  return [media.href, ...downloads];
-}
-
 export function previewSources(item: { directMediaUrl?: string; sourceUrl?: string; embedUrl?: string } | null): string[] {
   if (!item) return [];
   const results: string[] = [];

@@ -33,3 +33,26 @@ test('folder sync sends the folder key only for listing and retains each file ke
   }
   assert.equal(requests, 2);
 });
+
+test('public folder sync works without credentials or thumbnails and keeps file IDs separate', async t => {
+  const old = process.env.GOOGLE_DRIVE_API_KEY;
+  delete process.env.GOOGLE_DRIVE_API_KEY;
+  t.after(() => {
+    if (old !== undefined) process.env.GOOGLE_DRIVE_API_KEY = old;
+  });
+  const id = 'abc1234567890123456789';
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    urls.push(url);
+    return new Response(`<div id="entry-other1234567890123456"></div>
+      <div id="entry-${id}"><a href="https://drive.google.com/file/d/${id}/view?usp=sharing&amp;resourcekey=file-key">
+      <div class="flip-entry-title">clip.mp4</div></a></div>`);
+  });
+  const files = await new DriveService().fetchFilesFromPublicFolder('public123456789012345', 'folder-key');
+  assert.equal(urls.length, 1);
+  assert.equal(new URL(urls[0]).hostname, 'drive.google.com');
+  assert.equal(new URL(urls[0]).searchParams.get('resourcekey'), 'folder-key');
+  assert.equal(files.length, 1);
+  assert.equal(files[0].driveFileId, id);
+  assert.equal(new URL(files[0].driveStreamUrl).searchParams.get('resourcekey'), 'file-key');
+});
