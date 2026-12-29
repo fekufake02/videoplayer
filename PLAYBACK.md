@@ -19,3 +19,9 @@ In browser network tools, upload a small file, play it, jump near the end, and d
 Check a Drive share and an external embed on a phone and desktop. The provider iframe should appear only after permission. A direct video or thumbnail can still contact its host. Providers see client IP addresses. Access restrictions, unsupported codecs and cross-origin policies can prevent playback. Use the original provider link when embedding is disabled.
 
 The suggestions shelf ranks the available list in browser memory. External artwork is off by default there. The rest of the app retains its existing watch history and progress features.
+
+## Native playback from a shared Google Drive folder
+
+Set `GOOGLE_DRIVE_FOLDER_URL` on the Render backend to the complete folder link. Include any resourcekey. Remove a conflicting `GOOGLE_DRIVE_FOLDER_ID`, redeploy and sync the folder again. Neither frontend needs Google credentials. The backend can read public folder HTML without an API key.
+
+Automatic mode tries direct browser playback first. Existing player preferences are respected. Google can return a sign-in prompt or download confirmation instead of video. The browser also needs to support the original file codec. When direct playback fails, choose Drive Preview or use **Play a local copy** to select the same video from your device. If necessary, download it from Google first where permitted. Selecting a file creates a temporary browser URL without uploading the video. The app uses the current Drive item's watch history settings.
