@@ -1,7 +1,7 @@
 import { rankedSuggestions, type Media, type Suggestion } from './suggestions';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { driveSources, previewSources, driveDownloadUrl, drivePreviewUrl, seekTarget, officialFrame, recoveryBudget } from './playback';
+import { nativeDriveSources, driveSources, previewSources, driveDownloadUrl, drivePreviewUrl, seekTarget, officialFrame, recoveryBudget } from './playback';
 import { extractEmbedMetadata } from './embedExtractor';
 
 test('Drive playback goes directly to the provider and keeps access keys', () => {
@@ -89,4 +89,19 @@ test('Direct Preview resolves saved file links and Drive shares without treating
     assert.equal(new URL(source).searchParams.get('resourcekey'), 'abc');
     assert.equal(new URL(source).searchParams.get('id'), 'file');
   }
+});
+
+test('native Drive playback requests bytes directly from Google with a separate browser key', () => {
+  const item = { driveFileId: 'file_123', driveViewUrl: 'https://drive.google.com/file/d/file_123/view?resourcekey=abc' };
+  const [media, ...fallbacks] = nativeDriveSources(item, 'browser-key');
+  const url = new URL(media);
+  assert.equal(url.origin, 'https://www.googleapis.com');
+  assert.equal(url.pathname, '/drive/v3/files/file_123');
+  assert.equal(url.searchParams.get('alt'), 'media');
+  assert.equal(url.searchParams.get('key'), 'browser-key');
+  assert.deepEqual(fallbacks, driveSources(item));
+  assert.ok(fallbacks.every(link => link.includes('resourcekey=abc') && !link.includes('browser-key')));
+  assert.deepEqual(nativeDriveSources(item, '  '), fallbacks);
+  const cdn = 'https://cdn.example.org/file.mp4';
+  assert.deepEqual(nativeDriveSources({ ...item, driveStreamUrl: cdn }, 'browser-key'), [cdn]);
 });

@@ -19,3 +19,14 @@ In browser network tools, upload a small file, play it, jump near the end, and d
 Check a Drive share and an external embed on a phone and desktop. The provider iframe should appear only after permission. A direct video or thumbnail can still contact its host. Providers see client IP addresses. Access restrictions, unsupported codecs and cross-origin policies can prevent playback. Use the original provider link when embedding is disabled.
 
 The suggestions shelf ranks the available list in browser memory. External artwork is off by default there. The rest of the app retains its existing watch history and progress features.
+
+## Native playback from a shared Google Drive folder
+
+1. Enable Google Drive API in Google Cloud. Create a **separate browser key**. Restrict it to Google Drive API and the exact HTTPS websites serving your player on Vercel and Render, including any custom domains. Avoid shared hosting wildcards. Monitor Drive quota.
+2. Set `NEXT_PUBLIC_GOOGLE_DRIVE_API_KEY` on **both frontend builds** and rebuild. This key is visible in the client bundle. Never copy your private server key here. Keep `GOOGLE_DRIVE_API_KEY` on the Render backend for folder listing.
+3. Set `GOOGLE_DRIVE_FOLDER_URL` on the backend to the full shared folder URL including any resourcekey. Clear a conflicting `GOOGLE_DRIVE_FOLDER_ID`. Redeploy the backend and sync the folder again to update existing records.
+4. Choose Automatic or Native Drive Player. A saved Google Drive Preview preference still takes priority. In the browser network panel, look for a request to www.googleapis.com/drive/v3/files/… with alt=media. Verify playback and seeking with a public, downloadable H.264/AAC MP4. A successful range request returns HTTP 206 with a Content-Range header. Keep full request URLs out of screenshots and logs.
+
+The native player contacts Google directly. No browser key means only the web download links are attempted. If the API rejects a request, the player also tries the web links with any per-file resource key. A native video element cannot supply the custom Drive resource-key header. A shared folder listing alone does not guarantee anonymous file downloads. Restricted files, quota limits, confirmation pages and unsupported codecs can still require Drive Preview.
+
+References — [Drive downloads](https://developers.google.com/workspace/drive/api/guides/manage-downloads), [link-shared files](https://developers.google.com/workspace/drive/api/guides/resource-keys), [API key restrictions](https://cloud.google.com/docs/authentication/api-keys).

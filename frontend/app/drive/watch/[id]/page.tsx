@@ -1,7 +1,7 @@
 'use client';
 
 import styles from '@/components/Playback.module.css';
-import { recoveryBudget, driveDownloadUrl, driveSources, drivePreviewUrl } from '@/lib/playback';
+import { recoveryBudget, driveDownloadUrl, driveSources, nativeDriveSources, drivePreviewUrl } from '@/lib/playback';
 
 import { useViewing } from '@/hooks/useViewing';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -76,13 +76,13 @@ export default function DriveWatchPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Intelligent Player Selection State (Google Drive Preview is default due to Google CORS/interstitial policies)
+  // Try the native player first unless the viewer has selected Drive Preview.
   const [playbackPreference, setPlaybackPreference] = useState<DrivePlaybackPreference>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('vault_drive_player_pref_v2') as DrivePlaybackPreference | null;
       if (saved === 'auto' || saved === 'native' || saved === 'embed') return saved;
     }
-    return 'embed';
+    return 'auto';
   });
   const [activePlayer, setActivePlayer] = useState<'native' | 'embed'>(() =>
     playbackPreference === 'native' || playbackPreference === 'auto' ? 'native' : 'embed'
@@ -105,6 +105,8 @@ export default function DriveWatchPage() {
   const [nativeError, setNativeError] = useState<string>('');
   const [engineMode, setEngineMode] = useState<'native' | 'hls' | 'mpegts'>('native');
   const [streamNonce, setStreamNonce] = useState<number>(0);
+  const [approvedPreview, setApprovedPreview] = useState('');
+  const previewAllowed = playbackPreference === 'embed' || approvedPreview === video?.driveFileId;
   const [embedLoaded, setEmbedLoaded] = useState<boolean>(false);
   const [embedTimedOut, setEmbedTimedOut] = useState<boolean>(false);
   const [embedKey, setEmbedKey] = useState<number>(0);
@@ -143,7 +145,7 @@ export default function DriveWatchPage() {
   const { startFloatingPip } = usePip();
 
   const [sourceIndex, setSourceIndex] = useState(0);
-  const sources = useMemo(() => video ? driveSources(video) : [], [video]);
+  const sources = useMemo(() => video ? nativeDriveSources(video, process.env.NEXT_PUBLIC_GOOGLE_DRIVE_API_KEY) : [], [video]);
   const streamSrc = sources[sourceIndex] || sources[0] || '';
 
   const detectDriveEngine = useCallback(
@@ -211,6 +213,7 @@ export default function DriveWatchPage() {
     setEmbedLoaded(false);
     setEmbedTimedOut(false);
     setEmbedKey(0);
+    setApprovedPreview('');
     setStreamNonce(0);
     setSourceIndex(0);
     pendingSeekRef.current = null;
@@ -250,12 +253,12 @@ export default function DriveWatchPage() {
 
   // Dismiss stuck Google Drive preview spinner after 8s so recovery actions stay visible
   useEffect(() => {
-    if (activePlayer !== 'embed' || isPrivacyActive || isLocked || embedLoaded) return;
+    if (activePlayer !== 'embed' || !previewAllowed || isPrivacyActive || isLocked || embedLoaded) return;
     const timer = window.setTimeout(() => {
       setEmbedTimedOut(true);
     }, 8000);
     return () => window.clearTimeout(timer);
-  }, [activePlayer, isPrivacyActive, isLocked, embedLoaded, embedKey, id]);
+  }, [activePlayer, previewAllowed, isPrivacyActive, isLocked, embedLoaded, embedKey, id]);
 
   // Auto-recover when the browser regains network connectivity
   useEffect(() => {
@@ -577,6 +580,7 @@ export default function DriveWatchPage() {
         setEmbedLoaded(false);
         setEmbedKey((k) => k + 1);
       } else {
+        if (!videoRef.current) setSourceIndex(0);
         if (savedTime > 0) {
           pendingSeekRef.current = savedTime;
         }
@@ -879,14 +883,14 @@ export default function DriveWatchPage() {
     if (playbackPreference === 'auto') {
       handleSwitchPlayer(
         'embed',
-        'Switched to Google Drive Preview (Codec or range compatibility)'
+        'Native playback unavailable. You can use Drive Preview.'
       );
     } else {
       setIsPlaying(false);
       setIsBuffering(false);
       setNativeError(
         mediaError?.code === 4
-          ? 'Drive did not return playable video. Check sharing permissions or try Google Drive Preview.'
+          ? 'Drive returned no playable media. The file may require sign-in, have downloads disabled, or use a codec this browser cannot play.'
           : 'Drive stream interrupted. Retry stream or switch to Google Drive Preview.'
       );
     }
@@ -1539,6 +1543,11 @@ export default function DriveWatchPage() {
                 <div className={styles.gate}>
                   <p>Playback paused while privacy mode or app lock is active.</p>
                 </div>
+              ) : !previewAllowed ? (
+                <div className={styles.gate}>
+                  <p>Native playback failed. Loading the Drive player shares your IP address with Google.</p>
+                  <button type="button" onClick={() => setApprovedPreview(video.driveFileId)}>Load Google Drive preview</button>
+                </div>
               ) : <>
               {!embedLoaded && !embedTimedOut && (
                 <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#090A0F]/90 gap-3 pointer-events-none">
@@ -1584,6 +1593,7 @@ export default function DriveWatchPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setApprovedPreview(video.driveFileId);
                     setEmbedLoaded(false);
                     setEmbedTimedOut(false);
                     setEmbedKey((k) => k + 1);
@@ -1592,7 +1602,7 @@ export default function DriveWatchPage() {
                   title="Reload Google Drive Preview"
                 >
                   <RefreshCw className="w-3 h-3 text-indigo-400" />
-                  <span>Reload Preview</span>
+                  <span>{previewAllowed ? 'Reload Preview' : 'Load Preview'}</span>
                 </button>
                 <button
                   type="button"
@@ -1686,7 +1696,7 @@ export default function DriveWatchPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleSwitchPlayer('embed', 'Switched to Google Drive Preview')}
+                      onClick={() => { setApprovedPreview(video.driveFileId); handleSwitchPlayer('embed', 'Switched to Google Drive Preview'); }}
                       className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#191D29] hover:bg-white/[0.08] border border-white/[0.08] text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
                     >
                       <Cloud className="w-3.5 h-3.5 text-indigo-400" />

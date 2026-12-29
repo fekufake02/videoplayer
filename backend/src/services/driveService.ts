@@ -12,6 +12,23 @@ export interface ParsedDriveFile {
   driveStreamUrl: string;
 }
 
+function resourceKey(link?: string): string {
+  if (!link) return '';
+  try {
+    const url = new URL(link.replace(/&amp;/g, '&'));
+    if (!['drive.google.com', 'drive.usercontent.google.com'].includes(url.hostname)) return '';
+    const key = url.searchParams.get('resourcekey') || '';
+    return /^[\w-]+$/.test(key) ? key : '';
+  } catch { return ''; }
+}
+
+function keyedLink(link: string, key: string) {
+  if (!key || resourceKey(link)) return link;
+  const url = new URL(link);
+  url.searchParams.set('resourcekey', key);
+  return url.href;
+}
+
 export class DriveService {
   /**
    * Extract clean folder ID from a full Google Drive URL or bare ID
@@ -91,21 +108,24 @@ export class DriveService {
   /**
    * Scrape and parse public Google Drive folder HTML
    */
-  async fetchFilesFromPublicFolder(folderId: string): Promise<ParsedDriveFile[]> {
+  async fetchFilesFromPublicFolder(folderId: string, folderKey = ''): Promise<ParsedDriveFile[]> {
     const files: ParsedDriveFile[] = [];
     const seenIds = new Set<string>();
 
     const apiKey = process.env.GOOGLE_DRIVE_API_KEY;
     if (apiKey) {
       try {
-        const apiUrl = `https://www.googleapis.com/drive/v3/files?q='${encodeURIComponent(folderId)}'+in+parents+and+trashed=false&key=${encodeURIComponent(apiKey)}&fields=files(id,name,mimeType,size,thumbnailLink,webContentLink,webViewLink)&pageSize=100`;
-        const resp = await fetch(apiUrl);
+        const apiUrl = `https://www.googleapis.com/drive/v3/files?q='${encodeURIComponent(folderId)}'+in+parents+and+trashed=false&key=${encodeURIComponent(apiKey)}&fields=files(id,name,mimeType,size,thumbnailLink,webContentLink,webViewLink,resourceKey)&pageSize=100`;
+        const resp = await fetch(apiUrl, {
+          headers: folderKey ? { 'X-Goog-Drive-Resource-Keys': folderId + '/' + folderKey } : {},
+        });
         if (resp.ok) {
           const data: any = await resp.json();
           if (Array.isArray(data.files)) {
             for (const f of data.files) {
               if (this.isVideoFile(f.name, f.mimeType) && !seenIds.has(f.id)) {
                 seenIds.add(f.id);
+                const key = f.resourceKey || resourceKey(f.webViewLink) || resourceKey(f.webContentLink);
                 files.push({
                   driveFileId: f.id,
                   title: f.name ? f.name.replace(/\.[^/.]+$/, '') : 'Drive Video',
@@ -113,8 +133,8 @@ export class DriveService {
                   mimeType: f.mimeType || this.guessMimeType(f.name),
                   size: parseInt(f.size || '0', 10),
                   thumbnailUrl: `https://drive.google.com/thumbnail?id=${f.id}&sz=w1280`,
-                  driveViewUrl: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
-                  driveStreamUrl: f.webContentLink || `https://drive.google.com/uc?export=download&id=${f.id}`,
+                  driveViewUrl: keyedLink(f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, key),
+                  driveStreamUrl: keyedLink(f.webContentLink || `https://drive.google.com/uc?export=download&id=${f.id}`, key),
                 });
               }
             }
@@ -131,7 +151,7 @@ export class DriveService {
     // Strategy 1: embeddedfolderview endpoint
     try {
       const embedUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
-      const response = await fetch(embedUrl, {
+      const response = await fetch(keyedLink(embedUrl, folderKey), {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -147,6 +167,8 @@ export class DriveService {
         while ((match = entryRegex.exec(html)) !== null) {
           const fileId = match[1];
           const rawTitle = match[3].trim();
+          const fileLink = match[0].match(/href="(https:\/\/drive\.google\.com\/[^"]+)"/i)?.[1];
+          const key = fileLink?.includes('/d/' + fileId + '/') ? resourceKey(fileLink) : '';
 
           if (this.isVideoFile(rawTitle) && !seenIds.has(fileId)) {
             seenIds.add(fileId);
@@ -157,8 +179,8 @@ export class DriveService {
               mimeType: this.guessMimeType(rawTitle),
               size: 0,
               thumbnailUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w1280`,
-              driveViewUrl: `https://drive.google.com/file/d/${fileId}/view`,
-              driveStreamUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
+              driveViewUrl: keyedLink(`https://drive.google.com/file/d/${fileId}/view`, key),
+              driveStreamUrl: keyedLink(`https://drive.google.com/uc?export=download&id=${fileId}`, key),
             });
           }
         }
@@ -171,7 +193,7 @@ export class DriveService {
     if (files.length === 0) {
       try {
         const folderUrl = `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
-        const response = await fetch(folderUrl, {
+        const response = await fetch(keyedLink(folderUrl, folderKey), {
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           },
@@ -229,7 +251,9 @@ export class DriveService {
 
     if (targetFolderId) {
       try {
-        parsedFiles = await this.fetchFilesFromPublicFolder(targetFolderId);
+        const links = [customFolderIdOrUrl, process.env.GOOGLE_DRIVE_FOLDER_URL, process.env.GOOGLE_DRIVE_FOLDER_ID];
+        const folderLink = links.find(link => link && this.extractFolderId(link) === targetFolderId && resourceKey(link));
+        parsedFiles = await this.fetchFilesFromPublicFolder(targetFolderId, resourceKey(folderLink));
       } catch (err) {
         console.error('Failed to parse public folder:', err);
       }
@@ -257,8 +281,11 @@ export class DriveService {
         } else if (existing.size === 1024 * 1024 * 50 && item.size === 0) {
           existing.size = 0;
         }
-        existing.driveStreamUrl = item.driveStreamUrl;
-        existing.driveViewUrl = item.driveViewUrl;
+        // A later HTML-only sync may omit the per-file key. Never copy a folder key onto a file.
+        const key = resourceKey(item.driveStreamUrl) || resourceKey(item.driveViewUrl)
+          || resourceKey(existing.driveStreamUrl) || resourceKey(existing.driveViewUrl);
+        existing.driveStreamUrl = keyedLink(item.driveStreamUrl, key);
+        existing.driveViewUrl = keyedLink(item.driveViewUrl, key);
         existing.folderId = folderId;
         existing.lastSyncedAt = new Date();
 
